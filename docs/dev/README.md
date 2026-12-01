@@ -1,0 +1,88 @@
+# 開發交付文件
+
+依 `docs/sa/AllMoneyBack-改版SA規格書.md`（v1.0）實作。本文件說明專案結構、本機開發、設定值、測試、舊資料搬遷與維運腳本。
+
+## 專案結構
+
+| 專案 | 說明 |
+|---|---|
+| `src/AllMoneyBack.Core` | 實體、商業邏輯（記帳、報表、預算、使用者審核、方式／分類、AI 對話工具、排程工作） |
+| `src/AllMoneyBack.Infrastructure` | EF Core `AppDbContext`、資料庫遷移、LINE／Anthropic／GCP 用戶端 |
+| `src/AllMoneyBack.Web` | ASP.NET Core MVC 頁面 + `/api/*`、LINE webhook、`/internal/jobs/*` |
+| `tools/AllMoneyBack.Migrator` | 舊 SQLite（`ledger.db`）→ PostgreSQL 一次性搬遷 |
+| `tests/*.Tests` | NUnit 單元與整合測試 |
+
+## 本機開發
+
+需求：.NET 10 SDK、PostgreSQL 16。
+
+```bash
+dotnet restore
+dotnet run --project src/AllMoneyBack.Web          # 啟動時自動套用資料庫遷移（App:MigrateOnStartup）
+```
+
+`appsettings.Development.json` 預設連 `Host=localhost;Database=amb_dev;Username=postgres;Password=postgres`，並開啟 `App:DevLogin`。
+沒有設定 LINE Login 時，可用 `/auth/dev-login?lineUserId=Udev&name=測試` 直接登入（**只在 Development 且 DevLogin=true 才有效**，正式環境此端點回 404）。
+第一位登入的使用者會成為主管理員，之後的使用者需等主管理員審核。
+
+### 前端樣式
+
+`wwwroot/css/site.css`（Tailwind v4）與 `wwwroot/lib/chart.js` 都是建置產物且已提交，Docker 建置不需要 Node。修改樣式時：
+
+```bash
+cd src/AllMoneyBack.Web/Styles && npm ci && npm run build
+```
+
+## 設定值（環境變數）
+
+ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機密值請放 Secret Manager，不要提交。
+
+| 環境變數 | 說明 |
+|---|---|
+| `ConnectionStrings__Default` | 完整連線字串；有值時優先使用 |
+| `Db__Instance` | Cloud SQL 執行個體連線名稱（`專案:區域:執行個體`），會連 `/cloudsql/<名稱>` Unix socket |
+| `Db__Name`／`Db__User`／`Db__Password` | 資料庫名稱（預設 `allmoneyback`）、帳號（預設 `amb_app`）、密碼 |
+| `App__BaseUrl` | 對外網址，例 `https://allmoneyback.howhan.com.tw`（LINE 登入回呼、推播連結用） |
+| `App__MigrateOnStartup` | 啟動時套用遷移，預設 `true` |
+| `Line__Login__ChannelId`／`Line__Login__ChannelSecret` | LINE Login channel；未設定時登入頁顯示「尚未設定」 |
+| `Line__Bot__ChannelSecret`／`Line__Bot__AccessToken` | Messaging API channel（webhook 簽章驗證、回覆與推播） |
+| `Anthropic__ApiKey`／`Anthropic__Model` | AI 對話記帳 |
+| `Backup__Bucket` | 每日備份匯出的 GCS bucket |
+| `Jobs__Audience` | Cloud Scheduler OIDC token 的 audience，預設同 `App__BaseUrl` |
+| `Jobs__ServiceAccountEmail` | 允許呼叫 `/internal/jobs/*` 的 Scheduler 服務帳號 |
+| `PORT` | Cloud Run 指定的埠號 |
+
+LINE Developers 後台：Login callback 設為 `<BaseUrl>/auth/line/callback`，Messaging API webhook 設為 `<BaseUrl>/webhooks/line`。
+
+排程（Cloud Scheduler → POST，OIDC 驗證）：`/internal/jobs/backup`、`/internal/jobs/purge-trash`、`/internal/jobs/push-daily`、`/internal/jobs/push-monthly`。同一工作同一期間只會執行一次（`job_run` 表）。
+
+## 測試
+
+```bash
+export AMB_TEST_PG="Host=localhost;Username=postgres;Password=postgres"   # 未設定時整合測試會略過
+dotnet test
+```
+
+每個整合測試會建立獨立的暫時資料庫，結束後刪除。
+
+## 舊資料搬遷
+
+```bash
+# 先 dry-run：完整轉換、寫入、比對，最後 ROLLBACK
+dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<連線字串>" --dry-run
+# 確認報告無誤後正式執行
+dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<連線字串>"
+```
+
+- 前置條件：主管理員已用 LINE 登入過（舊資料全部歸給主管理員），且新資料庫還沒有任何帳目（不可重跑）。
+- `--sqlite` 可用 `gs://bucket/ledger.db`（在 Cloud Run Job 以服務帳號下載）；省略 `--pg` 時改用 `Db__*` 環境變數。
+- 結束碼：`0` 成功、`1` 前置檢查或資料驗證失敗、`2` 比對不一致（已 ROLLBACK）、`3` 例外。報告寫在 `migration-report-*.json`（含個人財務資料，請勿提交）。
+- 以實際 `ledger.db` 驗證：23 筆全數搬入，收入 48,700 元，分類 泌乳 13／臨托 6／未分類 4，與 SA 規格一致。
+
+## 維運腳本
+
+- 主管理員移轉（SA 決議 D3）：[`transfer-admin.sql`](transfer-admin.sql)。新帳號須先用 LINE 登入過一次。
+
+## 與 SA 規格的差異
+
+- SA 2.4 建議使用 Anthropic .NET SDK；實作改以 `HttpClient` 直接呼叫 Messages API（相依少、易於測試替身），行為與規格相同。

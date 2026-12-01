@@ -1,0 +1,27 @@
+@model AppUser
+<div class="mb-4 flex flex-wrap items-center gap-2">
+    <div class="flex items-center gap-1 rounded-lg bg-white px-1 py-1 shadow-sm">
+        <button type="button" id="prev-month" class="rounded px-2 py-1 hover:bg-gray-100">◀</button>
+        <span id="month-label" class="min-w-24 text-center font-semibold"></span>
+        <button type="button" id="next-month" class="rounded px-2 py-1 hover:bg-gray-100">▶</button>
+    </div>
+    <div class="flex overflow-hidden rounded-lg bg-white shadow-sm">
+        <button type="button" data-view="list" class="view-btn px-4 py-1.5 text-sm font-medium">列表</button>
+        <button type="button" data-view="calendar" class="view-btn px-4 py-1.5 text-sm font-medium">月曆</button>
+    </div>
+    <select id="f-owner" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"><option value="">全部人</option></select>
+    <select id="f-method" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"><option value="">全部方式</option></select>
+    <select id="f-category" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"><option value="">全部分類</option></select>
+    <div class="ml-auto text-right text-sm" id="month-total"></div>
+</div>
+
+<div id="records-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>
+
+<button type="button" id="add-btn" title="新增紀錄"
+        class="no-print fixed bottom-24 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-3xl text-white shadow-lg transition hover:bg-green-700">+</button>
+
+<div id="modal-root"></div>
+
+@section Scripts {
+    <script src="/js/records.js" asp-append-version="true"></script>
+}

@@ -1,0 +1,19 @@
+<div class="no-print">
+    <button id="chat-toggle" type="button" title="對話記帳"
+            class="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-gray-900 text-2xl text-white shadow-xl transition hover:bg-gray-700">💬</button>
+    <div id="chat-panel" class="fixed bottom-24 right-4 z-50 hidden h-[28rem] w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl">
+        <div class="flex items-center gap-2 border-b border-gray-100 bg-gray-900 px-4 py-3 text-white">
+            <span>💬</span>
+            <div>
+                <div class="text-sm font-semibold">對話記帳</div>
+                <div class="text-[11px] text-gray-300">只會記到你自己的帳上</div>
+            </div>
+        </div>
+        <div id="chat-list" class="flex-1 space-y-2 overflow-y-auto p-3"></div>
+        <form id="chat-form" class="flex gap-2 border-t border-gray-100 p-2">
+            <input id="chat-input" autocomplete="off" maxlength="1000" placeholder="例：今天午餐現金120（可用鍵盤語音輸入）"
+                   class="flex-1 rounded-full border border-gray-200 px-4 py-2 text-sm focus:border-green-500 focus:outline-none" />
+            <button id="chat-send" type="submit" class="rounded-full bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-40">送出</button>
+        </form>
+    </div>
+</div>

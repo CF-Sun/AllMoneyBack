@@ -1,0 +1,80 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using AllMoneyBack.Core.Services;
+
+namespace AllMoneyBack.Core.Line;
+
+/// <summary>記帳確認 Flex 卡片（照搬現行，「付款」改為「方式」，US-12）</summary>
+public static class FlexBuilder
+{
+    public static string Money(int n) => "$" + n.ToString("#,0", CultureInfo.InvariantCulture);
+
+    public static JsonObject RecordCard(string title, RecordDto r)
+    {
+        var income = r.Type == "income";
+        var amountText = $"{(income ? "+" : "-")}{Money(r.Amount)}";
+        var rows = new JsonArray
+        {
+            Row("日期", r.Date),
+            Row("方式", r.Method.Name),
+            Row("類型", income ? "收入" : "支出"),
+        };
+        if (r.Category is not null) rows.Add(Row("分類", r.Category.Name));
+        if (!string.IsNullOrEmpty(r.Note)) rows.Add(Row("備註", r.Note));
+
+        var alt = $"{title} {r.Date} {amountText} {r.Note ?? ""}".Trim();
+        return new JsonObject
+        {
+            ["type"] = "flex",
+            ["altText"] = alt.Length > 400 ? alt[..400] : alt,
+            ["contents"] = new JsonObject
+            {
+                ["type"] = "bubble",
+                ["size"] = "kilo",
+                ["body"] = new JsonObject
+                {
+                    ["type"] = "box",
+                    ["layout"] = "vertical",
+                    ["spacing"] = "sm",
+                    ["contents"] = new JsonArray
+                    {
+                        new JsonObject { ["type"] = "text", ["text"] = title, ["weight"] = "bold", ["size"] = "sm", ["color"] = "#16a34a" },
+                        new JsonObject { ["type"] = "text", ["text"] = amountText, ["weight"] = "bold", ["size"] = "xxl", ["color"] = income ? "#16a34a" : "#111827" },
+                        new JsonObject { ["type"] = "box", ["layout"] = "vertical", ["spacing"] = "xs", ["margin"] = "md", ["contents"] = rows },
+                    },
+                },
+                ["footer"] = new JsonObject
+                {
+                    ["type"] = "box",
+                    ["layout"] = "horizontal",
+                    ["spacing"] = "sm",
+                    ["contents"] = new JsonArray
+                    {
+                        Button("修改", "我要修改剛剛那筆"),
+                        Button("刪除", "刪掉剛剛那筆"),
+                    },
+                },
+            },
+        };
+    }
+
+    private static JsonObject Button(string label, string text) => new()
+    {
+        ["type"] = "button",
+        ["style"] = "secondary",
+        ["height"] = "sm",
+        ["action"] = new JsonObject { ["type"] = "message", ["label"] = label, ["text"] = text },
+    };
+
+    private static JsonObject Row(string label, string value) => new()
+    {
+        ["type"] = "box",
+        ["layout"] = "baseline",
+        ["spacing"] = "sm",
+        ["contents"] = new JsonArray
+        {
+            new JsonObject { ["type"] = "text", ["text"] = label, ["size"] = "sm", ["color"] = "#9ca3af", ["flex"] = 2 },
+            new JsonObject { ["type"] = "text", ["text"] = string.IsNullOrEmpty(value) ? "-" : value, ["size"] = "sm", ["color"] = "#374151", ["flex"] = 5, ["wrap"] = true },
+        },
+    };
+}

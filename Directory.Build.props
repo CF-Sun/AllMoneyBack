@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 共通規則：SQL 一律參數化。EF1002 = FromSqlRaw/ExecuteSqlRaw 搭配插值字串，視為編譯錯誤 -->
+    <WarningsAsErrors>$(WarningsAsErrors);EF1002;nullable</WarningsAsErrors>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+</Project>
