@@ -1036,7 +1036,7 @@ gcloud run jobs execute amb-migrator --region=$REGION --wait
 | 5 | BUG-15 version | `PUT /api/records/{id}` 的 `version` 必填，沒帶回 400 | SA |
 | 6 | BUG-11 群組訊息 | `source.type` 不是 `user` 的事件（group、room，含 join、memberJoined）寫入去重表後直接略過，不回覆。舊系統在群組回「無使用權限」，新系統若照搬會露出網址，故改為不回應（D15） | SA |
 | 7 | 改類型時分類自動對應 | 保留自動對應規則，但工具回傳要列出改了什麼，提示詞要求 Claude 告訴使用者（D16） | SA |
-| 8 | CSV「建立時間」時區 | 舊系統是 `toISOString()`（UTC）。**SA 建議改成台北時間 `yyyy-MM-dd HH:mm:ss`**，待 CfSun 確認；確認前 Dev 先照建議實作（D17） | CfSun |
+| 8 | CSV「建立時間」時區 | 舊系統是 `toISOString()`（UTC）。**改成台北時間 `yyyy-MM-dd HH:mm:ss`**（D17，2026-12-01 CfSun 確認） | CfSun |
 | 9 | push-monthly run_key | 程式維持「執行當月」，改 SA 文字（2.3 已修正）。改程式反而會讓 12 月寫入的 key 擋掉 1 月的推送 | SA |
 | 10 | POST 冪等鍵 | 新增 `Idempotency-Key`（Should，可延到上線後），但 V002 migration 先建好欄位 | SA |
 
@@ -1158,7 +1158,7 @@ COMMIT;
 
 - **D15**：Bot 在群組或多人聊天室不回應、不記帳、不露出網址。
 - **D16**：對話把紀錄改成另一種類型時，未指定方式就用新類型排序第一個的啟用方式；分類找新類型同名且啟用的，找不到改成未分類。工具回傳 `adjusted:{method:{from,to}, category:{from,to}}`，Claude 必須逐項說明。網站表單維持 5.3：切換類型時清空方式與分類。
-- **D17（待 CfSun 確認）**：CSV「建立時間」改為台北時間 `yyyy-MM-dd HH:mm:ss`，與其他畫面一致。若 CfSun 選擇照搬，改為 UTC ISO 並把欄名改成「建立時間（UTC）」。
+- **D17（2026-12-01 CfSun 確認）**：CSV「建立時間」改為台北時間 `yyyy-MM-dd HH:mm:ss`，與其他畫面一致。
 - **D9 補充**：方式與分類名稱去頭尾空白後 1～30 字，且不得含 Unicode Cc、Cf、Zl、Zp 類字元（含換行、零寬字元），違反回 400。
 - **金額彙總**：所有 SUM 與 DTO 一律 long / bigint（BUG-07）；單筆上限仍為 99,999,999。
 - **D8 並行（BUG-08）**：停用或刪除方式時，同一交易先 `SELECT id FROM txn_method WHERE txn_type = @t FOR UPDATE`，再計算剩餘啟用數。
@@ -1234,7 +1234,7 @@ COMMIT;
 | 4 | 限流（資安 Medium） | — | 規格新增 | 每人每分鐘 10 次（15.3、15.7） | `Program.cs` RateLimiter、`/api/chat`、LINE webhook |
 | 4 | D9 名稱字元 | — | 規格新增 | 拒絕 Cc/Cf/Zl/Zp（15.6） | 方式／分類驗證器 |
 | 4 | D16 改類型提示 | — | 規格新增 | 工具回傳 `adjusted`（15.6） | `ChatToolExecutor` update_record |
-| 4 | D17 CSV 時間 | — | 待 CfSun 確認 | 先做台北時間（15.6） | CSV 匯出 |
+| 4 | D17 CSV 時間 | — | 規格修改（CfSun 已確認） | 台北時間 `yyyy-MM-dd HH:mm:ss`（15.6） | CSV 匯出 |
 | 4 | 連線池 | — | 規格新增 | `Maximum Pool Size=10`（15.7） | `DbOptions.BuildConnectionString` |
 | 4 | Migrator 時區與文化 | — | 規格新增 | 15.7 | `tools/Migrator` |
 | Should | 冪等鍵 | — | 規格新增 | `Idempotency-Key`（15.5），可延到上線後；V002 欄位先建 | `RecordsApiController.Create`、`records.js` |
