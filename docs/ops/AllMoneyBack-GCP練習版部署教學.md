@@ -396,7 +396,7 @@ gcloud artifacts repositories set-cleanup-policies amb --location=$REGION --poli
 ```bash
 gcloud run deploy allmoneyback --image=$AR_REPO/web:$TAG --region=$REGION \
   --service-account=$RUN_SA \
-  --cpu=1 --memory=512Mi --min-instances=0 --max-instances=2 --timeout=60 \
+  --cpu=1 --memory=512Mi --min-instances=0 --max-instances=2 --timeout=600 \
   --network=$NETWORK --subnet=$SUBNET --vpc-egress=private-ranges-only \
   --allow-unauthenticated --ingress=all \
   --set-env-vars=App__BaseUrl=https://$DOMAIN,App__TimeZone=Asia/Taipei,Db__Instance=$PROJECT_ID:$REGION:$SQL_INSTANCE,Db__Host=$DB_HOST,Db__Name=allmoneyback,Db__User=amb_app,Backup__Bucket=$BUCKET,Anthropic__Model=claude-haiku-4-5,Jobs__Audience=https://$DOMAIN,Jobs__ServiceAccountEmail=$SCHED_SA \
@@ -570,12 +570,13 @@ for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://$DOMA
 
 ```bash
 URL=https://$DOMAIN/internal/jobs
-for job in "backup|0 3 * * *" "purge-trash|10 3 * * *" "push-daily|0 22 * * *" "push-monthly|0 9 1 * *"; do
+for job in "backup|0 3 * * *" "purge-trash|0 4 * * *" "push-daily|0 22 * * *" "push-monthly|0 9 1 * *"; do
   name=${job%%|*}; cron=${job#*|}
   gcloud scheduler jobs create http amb-$name --location=$REGION --schedule="$cron" \
     --time-zone=Asia/Taipei --http-method=POST --uri=$URL/$name \
     --oidc-service-account-email=$SCHED_SA --oidc-token-audience=https://$DOMAIN \
-    --attempt-deadline=300s --max-retry-attempts=3
+    --attempt-deadline=630s --max-retry-attempts=5 \
+    --min-backoff=60s --max-backoff=600s --max-doublings=4
 done
 ```
 

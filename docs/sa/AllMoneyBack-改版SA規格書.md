@@ -1,6 +1,6 @@
 # AllMoneyBack 改版 SA 規格書
 
-- 版本：v1.0（定稿，2026-12-01 CfSun 確認）
+- 版本：v1.1（2026-12-01 依 QA 報告修訂，見第 15 節；v1.0 定稿 2026-12-01 CfSun 確認）
 - 日期：2026-12-01
 - 依據：[`docs/prd/AllMoneyBack-改版PM需求交付清單.md`](../prd/AllMoneyBack-改版PM需求交付清單.md)（US-01～US-15）、現行系統原始碼（`prisma/schema.prisma`、`lib/**`、`app/api/**`）與《記帳網站計畫規格書.md》v1.0
 - 目標架構：ASP.NET Core MVC（.NET 10, C#）+ PostgreSQL 16，部署於 GCP
@@ -73,11 +73,11 @@
 | 工作 | Cron（Asia/Taipei） | 內容 | 對應現行 |
 |---|---|---|---|
 | `backup` | `0 3 * * *` | 觸發 Cloud SQL 匯出到 Cloud Storage，驗證後保留最新 3 份（第 7 節） | 03:00 備份 |
-| `purge-trash` | `10 3 * * *` | 刪除 `deleted_at < now() - interval '30 days'` 的紀錄 | 03:00 清除 |
+| `purge-trash` | `0 4 * * *`（v1.1 由 03:10 改為 04:00，避開備份時段） | 刪除 `deleted_at < now() - interval '30 days'` 的紀錄 | 03:00 清除 |
 | `push-daily` | `0 22 * * *` | 對每位「已開通且 `push_daily=true`」的使用者推播**本人**當日摘要 | 22:00 推播 |
 | `push-monthly` | `0 9 1 * *` | 對每位「已開通且 `push_monthly=true`」的使用者推播**本人**上月報表摘要 | 每月 1 日 09:00 |
 
-- **防重複**：每次執行先 `INSERT INTO job_run (job_name, run_key, status) VALUES (@name, @key, 'RUNNING') ON CONFLICT DO NOTHING`；插入 0 筆代表已執行過，直接回 200。`run_key` 為台北日期（如 `2026-12-01`）或月份（`2026-11`）。Cloud Scheduler 重試或多個個體同時收到都不會重推。
+- **防重複**：每次執行先 `INSERT INTO job_run (job_name, run_key, status) VALUES (@name, @key, 'RUNNING') ON CONFLICT DO NOTHING`；插入 0 筆代表已執行過，直接回 200。`run_key` 為台北日期（如 `2026-12-01`）或**執行當月**（v1.1 修正：2026-12-01 推送 11 月報表時 run_key 為 `2026-12`）。Cloud Scheduler 重試或多個個體同時收到都不會重推。
 - **失敗**：回 500 讓 Cloud Scheduler 重試（最多 3 次）；`job_run.status='FAILED'` 時允許下一次重試覆寫（`UPDATE … WHERE status='FAILED'`）。
 
 ### 2.4 Claude 對話記帳（C#）
@@ -165,7 +165,7 @@ AllMoneyBack.sln
 ```
 
 - 前端：Razor View + Tailwind（CDN 建置版或 Tailwind CLI 產出 CSS）＋原生 JS；圖表由 Recharts 改為 Chart.js。
-- PWA：`wwwroot/manifest.webmanifest`、`service-worker.js` 與圖示照搬現行設定。
+- PWA：`wwwroot/manifest.webmanifest`、圖示照搬現行設定（v1.1 修正：舊系統沒有註冊 service worker，`public/` 只有 manifest 與 icon，故不做 service worker；BUG-13 結案）。
 
 ---
 
@@ -679,6 +679,7 @@ sequenceDiagram
 | 每日匯出（`backup` 工作） | 呼叫 Cloud SQL Admin API `instances.export` 匯出 SQL 檔到 `gs://{bucket}/backups/allmoneyback_YYYYMMDD.sql.gz` | 對應 `VACUUM INTO` |
 | 驗證 | 輪詢 operation 直到完成；確認物件存在且大小 > 0；並比對匯出前後 `ledger_record` 筆數一致（匯出期間有新增時允許「匯出後 ≥ 匯出前」） | 對應「驗證筆數」 |
 | 保留 3 份 | 驗證成功才刪除最舊的，只留最新 3 份；驗證失敗不刪任何檔 | 照搬「先備新、驗證後刪舊」 |
+| 接續與逾時（v1.1） | 開始前先查 Cloud SQL operations 是否已有今天檔名的 EXPORT：執行中就接續輪詢、已成功就直接驗證，不重複觸發；輪詢上限 480 秒，逾時視為失敗。流程見 15.2 | BUG-12 |
 | 失敗通知 | LINE 推播給主管理員：「每日備份失敗：{原因}（未刪除任何舊備份）」 | 照搬 |
 
 Cloud Run 服務帳號需要 `roles/cloudsql.viewer` 加匯出權限（自訂角色含 `cloudsql.instances.export`），Cloud SQL 服務帳號需要該 bucket 的 `storage.objectAdmin`。
@@ -942,7 +943,7 @@ gcloud builds submit --tag $REGION-docker.pkg.dev/$PROJECT_ID/amb/web:v1 .   # �
 gcloud run deploy allmoneyback --image=$REGION-docker.pkg.dev/$PROJECT_ID/amb/web:v1 \
   --region=$REGION --service-account=amb-run@$PROJECT_ID.iam.gserviceaccount.com \
   --add-cloudsql-instances=$PROJECT_ID:$REGION:$SQL_INSTANCE \
-  --allow-unauthenticated --min-instances=0 --max-instances=2 --timeout=60 \
+  --allow-unauthenticated --min-instances=0 --max-instances=2 --timeout=600 \
   --set-env-vars=App__BaseUrl=https://$DOMAIN,App__TimeZone=Asia/Taipei,Db__Instance=$PROJECT_ID:$REGION:$SQL_INSTANCE,Db__Name=allmoneyback,Db__User=amb_app,Backup__Bucket=$BUCKET,Anthropic__Model=claude-haiku-4-5 \
   --set-secrets=Db__Password=db-password:latest,Line__Login__ChannelId=line-login-channel-id:latest,Line__Login__ChannelSecret=line-login-channel-secret:latest,Line__Bot__ChannelSecret=line-bot-channel-secret:latest,Line__Bot__AccessToken=line-bot-access-token:latest,Anthropic__ApiKey=anthropic-api-key:latest
 ```
@@ -978,12 +979,13 @@ gcloud beta run domain-mappings create --service=allmoneyback --domain=$DOMAIN -
 URL=https://$DOMAIN/internal/jobs
 SA=amb-scheduler@$PROJECT_ID.iam.gserviceaccount.com
 gcloud run services add-iam-policy-binding allmoneyback --region=$REGION --member=serviceAccount:$SA --role=roles/run.invoker
-for job in "backup|0 3 * * *" "purge-trash|10 3 * * *" "push-daily|0 22 * * *" "push-monthly|0 9 1 * *"; do
+for job in "backup|0 3 * * *" "purge-trash|0 4 * * *" "push-daily|0 22 * * *" "push-monthly|0 9 1 * *"; do
   name=${job%%|*}; cron=${job#*|}
   gcloud scheduler jobs create http amb-$name --location=$REGION --schedule="$cron" \
     --time-zone=Asia/Taipei --http-method=POST --uri=$URL/$name \
     --oidc-service-account-email=$SA --oidc-token-audience=https://$DOMAIN \
-    --attempt-deadline=300s --max-retry-attempts=3
+    --attempt-deadline=630s --max-retry-attempts=5 \
+    --min-backoff=60s --max-backoff=600s --max-doublings=4
 done
 ```
 
@@ -1016,3 +1018,224 @@ gcloud run jobs execute amb-migrator --region=$REGION --wait
 - [ ] 4 個 Cloud Scheduler 工作手動「強制執行」一次皆成功（`job_run` 有 DONE）
 - [ ] `gs://…-backups/backups/` 出現當日備份檔
 - [ ] 預算警示已設定
+
+---
+
+## 15. v1.1 修訂：QA 退回事項裁定（2026-12-01）
+
+依據：[`docs/qa/AllMoneyBack-改版QA測試報告.md`](../qa/AllMoneyBack-改版QA測試報告.md) 第 4、8 節。本節與前面章節衝突時，以本節為準。
+
+### 15.1 QA 第 8 節 10 項待釐清的裁定
+
+| # | 議題 | 裁定 | 決定者 |
+|---|---|---|---|
+| 1 | BUG-12 備份逾時 | 維持同步執行，拉長逾時（Cloud Run 600 秒、匯出輪詢 480 秒、Scheduler 630 秒），匯出可接續（15.2、15.7） | SA |
+| 2 | BUG-13 service worker | 查舊系統原始碼：`public/` 只有 `manifest.webmanifest`、`icon.svg`，`app/layout.tsx` 沒有註冊 service worker，`package.json` 沒有 next-pwa。**不做 service worker**，刪除 3.1 的「照搬」敘述，BUG-13 結案 | SA（查證） |
+| 3 | BUG-09 卡在 RUNNING | `started_at` 超過 12 分鐘視為失效，可用單一條原子 UPDATE 接手重跑；未超過回 409 讓 Scheduler 重試 | SA |
+| 4 | BUG-03 對話合計 | 合計與筆數改用 SQL 彙總，不受 limit 影響，不照搬舊行為（屬錯誤，不是功能） | SA |
+| 5 | BUG-15 version | `PUT /api/records/{id}` 的 `version` 必填，沒帶回 400 | SA |
+| 6 | BUG-11 群組訊息 | `source.type` 不是 `user` 的事件（group、room，含 join、memberJoined）寫入去重表後直接略過，不回覆。舊系統在群組回「無使用權限」，新系統若照搬會露出網址，故改為不回應（D15） | SA |
+| 7 | 改類型時分類自動對應 | 保留自動對應規則，但工具回傳要列出改了什麼，提示詞要求 Claude 告訴使用者（D16） | SA |
+| 8 | CSV「建立時間」時區 | 舊系統是 `toISOString()`（UTC）。**SA 建議改成台北時間 `yyyy-MM-dd HH:mm:ss`**，待 CfSun 確認；確認前 Dev 先照建議實作（D17） | CfSun |
+| 9 | push-monthly run_key | 程式維持「執行當月」，改 SA 文字（2.3 已修正）。改程式反而會讓 12 月寫入的 key 擋掉 1 月的推送 | SA |
+| 10 | POST 冪等鍵 | 新增 `Idempotency-Key`（Should，可延到上線後），但 V002 migration 先建好欄位 | SA |
+
+### 15.2 排程執行與備份流程（BUG-06、09、12）
+
+```mermaid
+flowchart TD
+  S[Cloud Scheduler OIDC POST /internal/jobs/name] --> I{INSERT job_run RUNNING<br/>ON CONFLICT DO NOTHING}
+  I -- 插入 1 筆 --> W[執行工作]
+  I -- 0 筆 --> F{FAILED？或 RUNNING 且<br/>started_at 超過 12 分鐘}
+  F -- 是：原子 UPDATE 接手，attempts+1 --> W
+  F -- DONE --> A200[200 already-ran]
+  F -- RUNNING 未超時 --> A409[409 JOB_RUNNING，Scheduler 依退避重試]
+  W --> B{name = backup？}
+  B -- 否 --> OK
+  B -- 是 --> O{查 operations：今天檔名的 EXPORT}
+  O -- RUNNING/PENDING --> P[接續輪詢]
+  O -- DONE 且無 error --> V
+  O -- 沒有或失敗 --> E[instances.export]
+  E -- 409 operationInProgress --> O
+  E --> P
+  P -- 480 秒內完成 --> V[驗證：物件存在、大小大於 0、筆數]
+  P -- 超過 480 秒 --> X[逾時]
+  V -- 通過 --> R[刪最舊，只留 3 份] --> OK[UPDATE DONE，200]
+  V -- 不通過 --> X
+  X --> N[LINE 推播主管理員（逾時與取消也推）<br/>UPDATE FAILED，500]
+```
+
+接手條件必須是單一條 SQL，不可先 SELECT 再 UPDATE：
+
+```sql
+UPDATE job_run SET status = 'RUNNING', started_at = now(), attempts = attempts + 1, error = NULL
+ WHERE job_name = @name AND run_key = @key
+   AND (status = 'FAILED' OR (status = 'RUNNING' AND started_at < now() - interval '12 minutes'));
+-- 影響 1 筆 → 執行；0 筆 → 再讀一次狀態，DONE 回 200、RUNNING 回 409
+```
+
+### 15.3 對話記帳錯誤處理（BUG-01、02、04、05）
+
+```mermaid
+flowchart TD
+  M[使用者訊息] --> L{限流：每人每分鐘 10 次}
+  L -- 超過 --> R429[網站 429 RATE_LIMITED；LINE 回「訊息太頻繁，請稍後再試」；不呼叫 Claude]
+  L -- 通過 --> C[呼叫 Claude]
+  C --> T{tool_use？}
+  T -- 是且未達 9 次 --> X[執行工具：先驗證再賦值；失敗清 ChangeTracker] --> C
+  T -- 達上限 --> Cap[不存最後一則 tool_use；回「步驟太多，先處理到這裡」＋已記筆數]
+  T -- 否 --> Done[存歷史，回覆]
+  C -- 5xx 或 HttpClient 逾時且 ct 未取消 --> E{本輪已新增 N 筆？}
+  E -- N 大於 0 --> E1[「已記 N 筆，但後續回覆失敗，請勿重送」＋卡片]
+  E -- N = 0 --> E2[「暫時無法處理，這則訊息沒有記帳，請稍後再試」]
+  C -- ct.IsCancellationRequested --> Abort[用戶端斷線：不回應、不存未成對訊息]
+```
+
+LINE webhook 在 Claude 失敗時一樣回 200 給 LINE，並以 reply 送出上述訊息，不可讓例外往外丟（否則事件已進去重表、重送被略過）。
+
+### 15.4 資料庫異動 V002（PostgreSQL 16，以 EF Core Migration 實作）
+
+| 資料表 | 欄位 | 型態 | Null | 預設 | 索引/限制 | 說明 |
+|---|---|---|---|---|---|---|
+| job_run | attempts | smallint | N | 1 | | 接手重跑時加 1 |
+| ledger_record | client_request_id | uuid | Y | | `ux_record_owner_client_req` (owner_user_id, client_request_id) WHERE NOT NULL，UNIQUE | POST 冪等鍵 |
+
+```sql
+BEGIN;
+ALTER TABLE job_run ADD COLUMN attempts smallint NOT NULL DEFAULT 1;
+ALTER TABLE ledger_record ADD COLUMN client_request_id uuid NULL;
+CREATE UNIQUE INDEX ux_record_owner_client_req
+  ON ledger_record (owner_user_id, client_request_id)
+  WHERE client_request_id IS NOT NULL;
+COMMIT;
+
+-- 上線前檢查（D9 補充規則）：既有名稱含控制字元或零寬字元，應回 0 筆
+SELECT 'method' AS kind, id, name FROM txn_method
+ WHERE name ~ '[\x01-\x1F\x7F​-‏  ⁠﻿]'
+UNION ALL
+SELECT 'category', id, name FROM txn_category
+ WHERE name ~ '[\x01-\x1F\x7F​-‏  ⁠﻿]';
+
+-- 回復（先把程式回退到 v1.0 映像再執行）
+BEGIN;
+DROP INDEX IF EXISTS ux_record_owner_client_req;
+ALTER TABLE ledger_record DROP COLUMN IF EXISTS client_request_id;
+ALTER TABLE job_run DROP COLUMN IF EXISTS attempts;
+COMMIT;
+```
+
+兩項都向下相容：PG 11 起帶常數預設值的 ADD COLUMN 不重寫表；`ledger_record` 目前 23 筆，建索引不需 `CONCURRENTLY`。
+
+### 15.5 API 異動
+
+**POST /internal/jobs/{name}**
+
+| 狀況 | HTTP | Body |
+|---|---|---|
+| 執行成功 | 200 | `{job, runKey, outcome:"done", attempts}` |
+| 今天已完成 | 200 | `{outcome:"already-ran"}` |
+| 執行中且未超過 12 分鐘 | **409**（新） | `{code:"JOB_RUNNING"}` |
+| 失敗、逾時、取消 | 500 | `{code:"JOB_FAILED", message}`；backup 失敗一律推播主管理員 |
+
+**PUT /api/records/{id}**：`version`（uint 字串）改為必填。沒帶回 400 `VALIDATION_FAILED`（`errors.version`）；不一致回 409 `CONCURRENCY_CONFLICT`。前端 `records.js` 已帶 version。對話工具 `update_record` 由 EF 的 xmin concurrency token 檢查。
+
+**POST /api/records**（Should）：Header `Idempotency-Key`（uuid，選填），前端開表單時產生、重試沿用。同一人同一 key 再送回 **200** 與第一次那筆，加 header `Idempotent-Replay: true`（即使已在垃圾桶）；格式錯誤回 400。
+
+**POST /api/chat**：超過限流回 **429** `RATE_LIMITED`「訊息太頻繁，請 1 分鐘後再試」；Claude 失敗時依 15.3 回 200 與對應訊息，`addedRecords` 照樣回傳。
+
+**POST /webhooks/line**：Body 上限 1 MB，超過回 413（驗簽前擋掉）；非 `user` 來源依 15.1 #6 略過。
+
+**對話工具 `query_records` 輸出（BUG-03）**
+
+| 欄位 | 說明 |
+|---|---|
+| count | 符合條件的全部筆數（SQL `COUNT`） |
+| total_expense / total_income | 全部符合條件的合計（SQL `SUM`，long） |
+| returned | 實際列出筆數（≤ limit） |
+| truncated | `count > returned` 時為 true；提示詞要求 Claude 說明「只列出前 N 筆」 |
+
+### 15.6 商業規則補充
+
+- **D15**：Bot 在群組或多人聊天室不回應、不記帳、不露出網址。
+- **D16**：對話把紀錄改成另一種類型時，未指定方式就用新類型排序第一個的啟用方式；分類找新類型同名且啟用的，找不到改成未分類。工具回傳 `adjusted:{method:{from,to}, category:{from,to}}`，Claude 必須逐項說明。網站表單維持 5.3：切換類型時清空方式與分類。
+- **D17（待 CfSun 確認）**：CSV「建立時間」改為台北時間 `yyyy-MM-dd HH:mm:ss`，與其他畫面一致。若 CfSun 選擇照搬，改為 UTC ISO 並把欄名改成「建立時間（UTC）」。
+- **D9 補充**：方式與分類名稱去頭尾空白後 1～30 字，且不得含 Unicode Cc、Cf、Zl、Zp 類字元（含換行、零寬字元），違反回 400。
+- **金額彙總**：所有 SUM 與 DTO 一律 long / bigint（BUG-07）；單筆上限仍為 99,999,999。
+- **D8 並行（BUG-08）**：停用或刪除方式時，同一交易先 `SELECT id FROM txn_method WHERE txn_type = @t FOR UPDATE`，再計算剩餘啟用數。
+
+### 15.7 非功能與部署參數
+
+| 項目 | v1.0 | v1.1 |
+|---|---|---|
+| Cloud Run `--timeout` | 60 | **600** |
+| `Backup:ExportTimeoutSeconds` | 240 | **480** |
+| Scheduler `--attempt-deadline` | 300s | **630s** |
+| Scheduler 重試 | 3 次 | `--max-retry-attempts=5 --min-backoff=60s --max-backoff=600s --max-doublings=4` |
+| purge-trash cron | `10 3 * * *` | **`0 4 * * *`**（備份含重試約 03:00～03:45；清垃圾桶的硬刪會讓「匯出後筆數 ≥ 匯出前」誤判失敗） |
+| Npgsql `Maximum Pool Size` | 預設 100 | **10**（2 個執行個體 × 10 加 Migrator，仍在 db-f1-micro 約 25 條連線內） |
+
+- **取消與逾時**：一律用 `ct.IsCancellationRequested` 判斷，不再用 `when (ex is not OperationCanceledException)`（HttpClient 逾時丟的 `TaskCanceledException` 也是 OCE）。
+- **交易（BUG-01、17）**：先驗證再賦值；業務異動與 `audit_log` 同一次 SaveChanges；工具失敗清 ChangeTracker。
+- **限流**：ASP.NET Core RateLimiter，依 user id 分區，固定視窗每分鐘 10 次，網站與 LINE 共用。記憶體內限流，最多 2 個執行個體，實際上限最多 2 倍；另在 Anthropic Console 設花費上限。
+- **稽核 IP**：只信任 Google 前端附加的 client IP（`X-Forwarded-For` 倒數第 2 個）。Dev 先在練習版把原始 header 印到 log 確認位置。
+- **Windows 上的 Migrator（TC-40、41）**：時區先找 `Asia/Taipei`，找不到用 `Taipei Standard Time`；數字與日期一律指定 `CultureInfo.InvariantCulture`。
+- **ALB**：後端為 serverless NEG 時以 Cloud Run timeout 為準，請 ops 在練習版實測一次。
+
+### 15.8 異常與邊界
+
+| 情境 | 處理 |
+|---|---|
+| 備份請求在 600 秒被切斷 | job_run 記 FAILED 並推播；Cloud SQL 端匯出繼續，重試時接續同一 operation |
+| 重試時匯出仍在跑 | 不重新觸發，改接續輪詢 |
+| push-daily 跑到一半被接手 | 已推過的人可能再收到一次，接受此風險 |
+| Cookie 對應的使用者已被刪（BUG-10） | `CurrentUser` 為 null 時先 SignOut 清 Cookie，再導向登入頁 |
+| 瀏覽器不在台北時區（BUG-14） | 垃圾桶「刪除於」與報表快捷區間都用後端回傳的台北日期 |
+| 方式／分類 DbUpdateException（BUG-16） | 只有 SqlState `23505` 回 `DUPLICATE_NAME`，其他回 500 |
+
+### 15.9 給 QA 的回歸重點
+
+| 編號 | 測試 | 預期 |
+|---|---|---|
+| R-01 | 模擬匯出需 500 秒 | 第一次 FAILED 並推播；重試接續同一 operation，最後 DONE，`attempts=2` |
+| R-02 | job_run 停在 RUNNING，started_at 5 分鐘前／13 分鐘前 | 分別回 409／接手並完成 |
+| R-03 | 同月 60 筆各 10 元，query_records 不帶 limit | count 60、合計 600、`truncated=true` |
+| R-04 | PUT 不帶 version | 400 `errors.version` |
+| R-05 | 同一 Idempotency-Key 送兩次 | 201 再 200（帶 `Idempotent-Replay`），DB 只有 1 筆 |
+| R-06 | 群組與 room 的 message、join 事件 | 不回覆，回 200 |
+| R-07 | 對話把支出改成收入，收入沒有同名分類 | 改為未分類，Claude 回覆有提到 |
+| R-08 | 1 分鐘內第 11 則對話 | 網站 429；LINE 收到提示，Claude 未被呼叫 |
+| R-09 | 方式名稱含換行或零寬字元 | 400 |
+| R-10 | 練習版手動觸發 backup（TC-42） | 記下實際耗時，作為調整 480／600 秒的依據 |
+| R-11 | 匯出 CSV | 建立時間格式符合 D17 最終決定 |
+
+## 16. Dev 修正清單（v1.1）
+
+完成一項就拿掉對應 `KnownDefect` 測試的 `Explicit`。順序依 QA 建議。
+
+| 順序 | 缺陷 | 嚴重度 | 類型 | 規格結論（本文件章節） | 要改的地方 |
+|---|---|---|---|---|---|
+| 1 | BUG-01 | Major | 實作錯誤 | 先驗證再賦值；失敗清 ChangeTracker；異動與稽核同一次儲存（15.7） | `RecordService.UpdateAsync`、`ChatToolExecutor`、`ChatHistory.AppendAsync` |
+| 1 | BUG-02 | Major | 實作錯誤 | 達 9 次上限不存最後一則 tool_use，回明確提示與已記筆數（15.3） | `ChatService.HandleAsync` |
+| 1 | BUG-03 | Major | 規格不清 → 已補 | `query_records` 回 count／合計／returned／truncated，SQL 彙總（15.5） | `ChatToolExecutor.QueryAsync`、工具定義與提示詞 |
+| 1 | BUG-04 | Major | 規格不清 → 已補 | 依本輪新增筆數回不同訊息（15.3） | `ChatService` catch、`LineWebhookController` |
+| 1 | BUG-05 | Major | 實作錯誤 | 用 `ct.IsCancellationRequested` 分辨取消與逾時（15.7） | `ChatService`、`LineWebhookController` |
+| 1 | BUG-06 | Major | 實作錯誤 | 逾時與取消也推播主管理員（15.2） | `BackupJob.RunAsync` |
+| 2 | BUG-12 | Major | 規格修改 | 600／480／630 秒、匯出接續、purge-trash 改 04:00（15.2、15.7） | `CloudSqlBackupClient.ExportAsync`（先查 operations）、`Backup:ExportTimeoutSeconds`；第 14.7、14.10 節與 ops 教學指令已在本次修正 |
+| 3 | BUG-09 | Major | 規格修改 | 12 分鐘失效接手、409、`attempts`（15.2、15.4、15.5） | `JobRunner.RunOnceAsync`、V002 migration、JobsController |
+| 3 | BUG-10 | Minor | 實作錯誤 | 先 SignOut 再導登入（15.8） | `AuthController.Login`、`PagesController.Pending` |
+| 3 | BUG-11 | Minor | 規格修改 | D15 非 user 來源略過（15.6） | `LineWebhookController.HandleEventAsync` |
+| 3 | BUG-08 | Minor | 規格不清 → 已補 | `FOR UPDATE` 鎖後再算（15.6） | `LookupService.SetActiveAsync`、`DeleteAsync` |
+| 4 | BUG-07 | Minor | 實作錯誤 | 彙總與 DTO 用 long（15.6） | `ReportService` 與報表 DTO、前端格式化 |
+| 4 | BUG-14 | Minor | 實作錯誤 | 後端回台北日期（15.8） | `trash.js`、`reports.js` 與對應 API |
+| 4 | BUG-15 | Minor | 規格不清 → 已補 | version 必填（15.5） | `RecordsApiController.Update`、驗證器 |
+| 4 | BUG-16 | Minor | 實作錯誤 | 只認 23505（15.8） | `LookupService.SaveUniqueAsync` |
+| 4 | BUG-17 | Minor | 實作錯誤 | 同一次 SaveChanges（15.7） | `RecordService`、`LookupService` |
+| — | BUG-13 | Major | 規格錯誤 → 結案 | 舊系統沒有 service worker，不實作（15.1 #2） | 不需修改；QA 關閉缺陷 |
+| 4 | 限流（資安 Medium） | — | 規格新增 | 每人每分鐘 10 次（15.3、15.7） | `Program.cs` RateLimiter、`/api/chat`、LINE webhook |
+| 4 | D9 名稱字元 | — | 規格新增 | 拒絕 Cc/Cf/Zl/Zp（15.6） | 方式／分類驗證器 |
+| 4 | D16 改類型提示 | — | 規格新增 | 工具回傳 `adjusted`（15.6） | `ChatToolExecutor` update_record |
+| 4 | D17 CSV 時間 | — | 待 CfSun 確認 | 先做台北時間（15.6） | CSV 匯出 |
+| 4 | 連線池 | — | 規格新增 | `Maximum Pool Size=10`（15.7） | `DbOptions.BuildConnectionString` |
+| 4 | Migrator 時區與文化 | — | 規格新增 | 15.7 | `tools/Migrator` |
+| Should | 冪等鍵 | — | 規格新增 | `Idempotency-Key`（15.5），可延到上線後；V002 欄位先建 | `RecordsApiController.Create`、`records.js` |
+| — | push-monthly run_key | — | 規格修正 | 程式不改，只把 `JobRunner.RunKey` 註解改成「執行當月」 | 註解 |
