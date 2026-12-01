@@ -1,6 +1,6 @@
 # AllMoneyBack 改版 SA 規格書
 
-- 版本：v1.0（草案，待 CfSun 確認）
+- 版本：v1.0（定稿，2026-12-01 CfSun 確認）
 - 日期：2026-12-01
 - 依據：[`docs/prd/AllMoneyBack-改版PM需求交付清單.md`](../prd/AllMoneyBack-改版PM需求交付清單.md)（US-01～US-15）、現行系統原始碼（`prisma/schema.prisma`、`lib/**`、`app/api/**`）與《記帳網站計畫規格書.md》v1.0
 - 目標架構：ASP.NET Core MVC（.NET 10, C#）+ PostgreSQL 16，部署於 GCP
@@ -36,7 +36,7 @@
 | 設定 | key-value：月預算、推播開關、預算提醒狀態 `budgetAlerted:YYYY-MM` | 改為每人一份（`user_setting`、`budget_alert`） |
 | 排程 | node-cron：03:00 備份＋清除 30 天垃圾桶；22:00 每日摘要；每月 1 日 09:00 月報 | 改 Cloud Scheduler |
 | 備份 | `VACUUM INTO` 備份到 `backups/`，驗證筆數，保留 3 份，失敗 LINE 推播 | 改 Cloud SQL 自動備份＋每日匯出到 Cloud Storage（第 7 節） |
-| 部署 | Windows 本機，pm2（port 3200）+ IIS 反向代理 + simple-acme，網址 `allmoneyback.newsafety.hk` | 改 GCP，網域沿用（第 6 節） |
+| 部署 | Windows 本機，pm2（port 3200）+ IIS 反向代理 + simple-acme，網址 `allmoneyback.newsafety.hk` | 改 GCP，網域改為 `allmoneyback.howhan.com.tw`（2.2） |
 | 測試 | 無 | 新增 NUnit 測試專案 |
 
 ---
@@ -46,7 +46,8 @@
 ### 2.1 LINE userId 一致
 
 - **結論**：LINE Login channel **必須**建在現有 Messaging API channel（Bot）所屬的同一個 Provider 底下，否則同一個人在 Login 與 Bot 拿到的 userId 不同，US-08 的歸屬會整個失效。
-- **確認方式（CfSun 執行，約 5 分鐘）**：LINE Developers Console → 找到現有 Bot 的 channel → 看它所在的 Provider → 在同一個 Provider 按「Create a new channel」→ 選 LINE Login。
+- **CfSun 已確認（2026-12-01）**：LINE Login channel 會建在現有 Bot 所屬的同一個 Provider。
+- **建立方式（約 5 分鐘）**：LINE Developers Console → 找到現有 Bot 的 channel → 看它所在的 Provider → 在同一個 Provider 按「Create a new channel」→ 選 LINE Login。
 - **加值設定**：LINE Login channel 開啟「Linked LINE Official Account」連到現有 Bot，登入同意畫面可勾選「加入好友」（`bot_prompt=aggressive`）。沒加 Bot 好友的人收不到推播，這點在開通頁提示。
 - **上線前驗證**：主管理員用 LINE 登入後，對 Bot 傳一句話；系統以 `line_user_id` 找得到同一位使用者即通過。找不到就是 Provider 不同，不得執行搬遷。
 
@@ -60,7 +61,7 @@
 | 機密 | Secret Manager：`LINE_LOGIN_CHANNEL_ID/SECRET`、`LINE_BOT_CHANNEL_SECRET/ACCESS_TOKEN`、`ANTHROPIC_API_KEY`、DB 密碼 | 取代 `.env` |
 | 映像庫 | Artifact Registry | |
 | CI/CD | GitHub Actions：PR 跑建置＋測試；合併 main 後建映像並部署 Cloud Run（Workload Identity Federation，不放金鑰） | 細節交 devops |
-| 網域 | 沿用 `allmoneyback.newsafety.hk`，用 Cloud Run 網域對應（或全域 HTTPS 負載平衡器＋代管憑證），DNS 改 CNAME | LINE Webhook 與 Login callback URL 不必改網域 |
+| 網域 | **`allmoneyback.howhan.com.tw`**（CfSun 2026-12-01 指定），用 Cloud Run 網域對應（或全域 HTTPS 負載平衡器＋代管憑證），在 `howhan.com.tw` 的 DNS 加 CNAME | 新網域與舊網域 `allmoneyback.newsafety.hk` 並存，切換與回復只需改 LINE Webhook URL，不必動舊 DNS |
 | 執行個體 | `min-instances=0`、`max-instances=2` | 用量小；多個體的問題由第 8 節處理 |
 
 > 若 asia-east1 不支援 Cloud Run 網域對應，改用全域外部 HTTPS 負載平衡器＋Serverless NEG。由 devops 在建置時決定，不影響程式。
@@ -732,6 +733,8 @@ Cloud Run 服務帳號需要 `roles/cloudsql.viewer` 加匯出權限（自訂角
 dotnet AllMoneyBack.Migrator.dll --sqlite ./ledger.db --pg "<連線字串>" [--dry-run]
 ```
 
+`--sqlite` 可為本機路徑或 `gs://` 路徑（先下載到暫存目錄再以唯讀開啟）；在 Cloud Run Job 執行時，PostgreSQL 連線改由 `Db__*` 環境變數提供（同 14.7），可省略 `--pg`。
+
 1. **前置檢查**（任何一項失敗就結束，不寫入）：
    - `app_user` 剛好一位 `role=1 AND status=1`。
    - `ledger_record`、`txn_method`、`txn_category` 都是空的（防止重跑）。
@@ -777,18 +780,18 @@ GROUP BY 1;
 |---|---|---|---|
 | 0 | 前一天：在新環境用 `ledger.db` 複本跑 `--dry-run`，確認通過 | dev | 報告全部相等 |
 | 1 | 確認 LINE Login channel 與 Bot 在同一 Provider（2.1） | CfSun | |
-| 2 | 部署新版到 Cloud Run（暫用 `*.run.app` 網址），LINE Login callback 加上該網址 | devops | `/healthz` 200 |
+| 2 | 依第 14 節完成 GCP 建置，部署新版；`allmoneyback.howhan.com.tw` 網域對應與憑證生效 | devops／CfSun | `https://allmoneyback.howhan.com.tw/healthz` 回 200 |
 | 3 | 公告停機；舊系統 `pm2 stop allmoneyback`（停止寫入與排程） | CfSun | 舊網址無法連線 |
 | 4 | 複製最終的 `prisma/ledger.db`，計算 SHA-256 留存 | CfSun | |
-| 5 | DNS：`allmoneyback.newsafety.hk` 指到 Cloud Run；等憑證生效 | devops | https 正常 |
-| 6 | LINE Developers：Bot Webhook URL 改為 `https://allmoneyback.newsafety.hk/webhooks/line`；Login callback 加 `https://allmoneyback.newsafety.hk/auth/line/callback` | CfSun | Webhook「Verify」成功 |
+| 5 | 舊網址 `allmoneyback.newsafety.hk` 不再使用；IIS 站台改成顯示「系統已搬到 https://allmoneyback.howhan.com.tw」並 301 轉址 | CfSun | 舊網址轉到新網址 |
+| 6 | LINE Developers：Bot Webhook URL 改為 `https://allmoneyback.howhan.com.tw/webhooks/line`；Login channel 的 Callback URL 設為 `https://allmoneyback.howhan.com.tw/auth/line/callback` | CfSun | Webhook「Verify」成功 |
 | 7 | **主管理員第一個登入**（PM 規定順序：部署 → 主管理員先登入 → 搬遷） | CfSun | `/admin/users` 看得到 |
 | 8 | 主管理員對 Bot 傳一句「查這個月」，確認 Bot 認得同一人 | CfSun | 回覆「本月沒有紀錄」之類，而不是「請先登入」 |
 | 9 | 執行 Migrator（Cloud Run Job 或本機透過 Cloud SQL Auth Proxy） | dev | exit code 0、報告相等 |
 | 10 | 煙霧測試：列表筆數、報表金額、對話新增一筆、LINE 新增一筆、垃圾桶 | CfSun／qa | 與舊系統一致 |
 | 11 | 通知其他使用者登入；主管理員開通 | CfSun | |
 
-步驟 3～11 預估停機 1 小時內（DNS 生效時間另計，建議先把 TTL 降到 300 秒）。
+步驟 3～11 預估停機 1 小時內。新網域的 DNS 與憑證在步驟 2 就先完成，不佔停機時間。
 
 ---
 
@@ -796,7 +799,7 @@ GROUP BY 1;
 
 - 舊系統（程式、`ledger.db`、IIS 設定）保留**原狀 14 天**，不刪不改。
 - 回復觸發：切換後 14 天內發現無法修正的重大問題。
-- 回復步驟：DNS 指回舊主機 → Bot Webhook URL 改回 → `pm2 start allmoneyback`。
+- 回復步驟：IIS 站台取消轉址 → `pm2 start allmoneyback` → Bot Webhook URL 改回 `https://allmoneyback.newsafety.hk/api/webhook/line`。新舊網域並存，不必改 DNS。
 - 資料：切換後在新系統新增的紀錄**不會自動回寫**舊系統。回復時由 dev 從 PostgreSQL 匯出「`created_at` ≥ 切換時間」的紀錄清單，人工或以腳本補登到舊系統（其他使用者的紀錄舊系統無法表示，只能保留在匯出檔）。
 - 14 天後：舊 `ledger.db` 封存到 Cloud Storage（保留 1 年），舊主機服務停用。
 
@@ -824,7 +827,7 @@ GROUP BY 1;
 
 ---
 
-## 12. SA 決策（PM 需求未明說處，已採用；CfSun 可推翻）
+## 12. SA 決策（PM 需求未明說處；CfSun 2026-12-01 全部同意）
 
 | # | 議題 | 決策 |
 |---|---|---|
@@ -843,11 +846,173 @@ GROUP BY 1;
 | D13 | 對話歷史 | 不搬遷 |
 | D14 | 回復窗口 | 舊系統保留 14 天 |
 
-## 13. 待 CfSun 提供或確認
+## 13. CfSun 確認紀錄（2026-12-01）
 
-| # | 項目 | 卡住什麼 |
+| # | 項目 | 結果 |
 |---|---|---|
-| C1 | 現有 Bot 的 LINE Provider，並在同一 Provider 建 LINE Login channel（2.1） | US-08，搬遷前必須完成 |
-| C2 | GCP 專案 ID、帳單帳戶；區域是否用 asia-east1 | 部署 |
-| C3 | 網域是否沿用 `allmoneyback.newsafety.hk`，DNS 由誰管理 | 切換步驟 5 |
-| C4 | 第 12 節決策 D1～D14 是否同意 | 規格定稿 |
+| C1 | LINE Login 與 Bot 同一 Provider | 確認：會建在現有 Bot 的同一個 Provider（2.1） |
+| C2 | GCP 專案 | 尚未建立；開發完成後依第 14 節建立與上架，專案 ID 屆時填入 |
+| C3 | 網域 | 改為 `allmoneyback.howhan.com.tw` |
+| C4 | SA 決策 D1～D14 | 全部依建議 |
+
+---
+
+## 14. GCP 上架步驟（開發完成後由 CfSun 照做）
+
+> 前提：dev 已完成程式、`Dockerfile`、EF Core Migrations、Migrator，且 PR 合併到 main。以下指令在 [Cloud Shell](https://shell.cloud.google.com) 執行；`<…>` 換成實際值。區域預設 `asia-east1`（彰化），要換區域就全部一起換。
+
+### 14.1 共用變數
+
+```bash
+export PROJECT_ID=<自訂專案 ID，例如 allmoneyback-prod>
+export REGION=asia-east1
+export DOMAIN=allmoneyback.howhan.com.tw
+export SQL_INSTANCE=amb-pg
+export BUCKET=${PROJECT_ID}-backups
+```
+
+### 14.2 建立專案與啟用服務（一次性）
+
+1. 到 GCP Console 建立專案 `PROJECT_ID`，綁定帳單帳戶。
+2. 設定預算警示（Billing → Budgets，例如每月 NT$500，50%／90%／100% 寄信）。
+3. 啟用 API：
+
+```bash
+gcloud config set project $PROJECT_ID
+gcloud services enable run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
+  artifactregistry.googleapis.com cloudscheduler.googleapis.com iamcredentials.googleapis.com \
+  cloudbuild.googleapis.com
+```
+
+### 14.3 服務帳號
+
+| 帳號 | 用途 | 角色 |
+|---|---|---|
+| `amb-run` | Cloud Run 執行身分 | `roles/cloudsql.client`、`roles/secretmanager.secretAccessor`、自訂角色（含 `cloudsql.instances.export`、`cloudsql.instances.get`）、bucket 上的 `roles/storage.objectAdmin`（列出與刪除舊備份） |
+| `amb-scheduler` | Cloud Scheduler 呼叫排程端點 | 本服務的 `roles/run.invoker` |
+| `amb-deployer` | GitHub Actions 部署 | `roles/run.admin`、`roles/artifactregistry.writer`、對 `amb-run` 的 `roles/iam.serviceAccountUser` |
+
+```bash
+for sa in amb-run amb-scheduler amb-deployer; do
+  gcloud iam service-accounts create $sa --display-name=$sa
+done
+```
+
+### 14.4 Cloud SQL（PostgreSQL 16）
+
+```bash
+gcloud sql instances create $SQL_INSTANCE --database-version=POSTGRES_16 \
+  --region=$REGION --tier=db-g1-small --storage-size=10GB --storage-auto-increase \
+  --backup-start-time=19:00 --retained-backups-count=7 \
+  --enable-point-in-time-recovery --retained-transaction-log-days=7
+# 19:00 UTC = 台北 03:00
+gcloud sql databases create allmoneyback --instance=$SQL_INSTANCE
+gcloud sql users create amb_app --instance=$SQL_INSTANCE --password=<強密碼>
+```
+
+### 14.5 備份 bucket
+
+```bash
+gcloud storage buckets create gs://$BUCKET --location=$REGION --uniform-bucket-level-access
+# 讓 Cloud SQL 能寫入匯出檔
+SQL_SA=$(gcloud sql instances describe $SQL_INSTANCE --format='value(serviceAccountEmailAddress)')
+gcloud storage buckets add-iam-policy-binding gs://$BUCKET --member=serviceAccount:$SQL_SA --role=roles/storage.objectAdmin
+gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
+  --member=serviceAccount:amb-run@$PROJECT_ID.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+```
+
+### 14.6 機密（Secret Manager）
+
+| Secret 名稱 | 內容來源 |
+|---|---|
+| `db-password` | 14.4 設定的密碼 |
+| `line-login-channel-id`、`line-login-channel-secret` | LINE Developers → LINE Login channel |
+| `line-bot-channel-secret`、`line-bot-access-token` | LINE Developers → 現有 Bot channel（沿用舊 `.env` 的值） |
+| `anthropic-api-key` | 沿用舊 `.env` 的 `ANTHROPIC_API_KEY` |
+
+```bash
+printf '%s' '<值>' | gcloud secrets create <Secret 名稱> --data-file=-
+```
+
+### 14.7 映像庫與第一次部署
+
+```bash
+gcloud artifacts repositories create amb --repository-format=docker --location=$REGION
+gcloud builds submit --tag $REGION-docker.pkg.dev/$PROJECT_ID/amb/web:v1 .   # 在 repo 根目錄
+gcloud run deploy allmoneyback --image=$REGION-docker.pkg.dev/$PROJECT_ID/amb/web:v1 \
+  --region=$REGION --service-account=amb-run@$PROJECT_ID.iam.gserviceaccount.com \
+  --add-cloudsql-instances=$PROJECT_ID:$REGION:$SQL_INSTANCE \
+  --allow-unauthenticated --min-instances=0 --max-instances=2 --timeout=60 \
+  --set-env-vars=App__BaseUrl=https://$DOMAIN,App__TimeZone=Asia/Taipei,Db__Instance=$PROJECT_ID:$REGION:$SQL_INSTANCE,Db__Name=allmoneyback,Db__User=amb_app,Backup__Bucket=$BUCKET,Anthropic__Model=claude-haiku-4-5 \
+  --set-secrets=Db__Password=db-password:latest,Line__Login__ChannelId=line-login-channel-id:latest,Line__Login__ChannelSecret=line-login-channel-secret:latest,Line__Bot__ChannelSecret=line-bot-channel-secret:latest,Line__Bot__AccessToken=line-bot-access-token:latest,Anthropic__ApiKey=anthropic-api-key:latest
+```
+
+應用程式啟動時自動套用 EF Core Migrations（第 4 節 DDL）。環境變數名稱以 dev 最終的 `appsettings.json` 為準。
+
+### 14.8 網域 `allmoneyback.howhan.com.tw`
+
+1. 在 Google Search Console 驗證 `howhan.com.tw` 的擁有權（DNS TXT 紀錄）。
+2. 建立網域對應：
+
+```bash
+gcloud beta run domain-mappings create --service=allmoneyback --domain=$DOMAIN --region=$REGION
+```
+
+3. 到 `howhan.com.tw` 的 DNS 管理處新增 `CNAME allmoneyback → ghs.googlehosted.com.`。
+4. 等代管憑證生效（通常 15 分鐘～數小時），確認 `https://allmoneyback.howhan.com.tw/healthz` 回 200。
+
+> 若該區域不支援網域對應，改建全域外部 HTTPS 負載平衡器（Serverless NEG＋Google 代管憑證），DNS 改為 A 紀錄指向負載平衡器 IP。
+
+### 14.9 LINE Developers 設定
+
+| Channel | 設定 | 值 |
+|---|---|---|
+| LINE Login（同 Bot 的 Provider） | Callback URL | `https://allmoneyback.howhan.com.tw/auth/line/callback` |
+| LINE Login | Linked LINE Official Account | 現有 Bot |
+| LINE Login | 發布狀態 | Published（未發布只有開發者本人能登入） |
+| Messaging API（現有 Bot） | Webhook URL | `https://allmoneyback.howhan.com.tw/webhooks/line`（**切換當天**才改，見 9.4 步驟 6） |
+
+### 14.10 排程（Cloud Scheduler）
+
+```bash
+URL=https://$DOMAIN/internal/jobs
+SA=amb-scheduler@$PROJECT_ID.iam.gserviceaccount.com
+gcloud run services add-iam-policy-binding allmoneyback --region=$REGION --member=serviceAccount:$SA --role=roles/run.invoker
+for job in "backup|0 3 * * *" "purge-trash|10 3 * * *" "push-daily|0 22 * * *" "push-monthly|0 9 1 * *"; do
+  name=${job%%|*}; cron=${job#*|}
+  gcloud scheduler jobs create http amb-$name --location=$REGION --schedule="$cron" \
+    --time-zone=Asia/Taipei --http-method=POST --uri=$URL/$name \
+    --oidc-service-account-email=$SA --oidc-token-audience=https://$DOMAIN \
+    --attempt-deadline=300s --max-retry-attempts=3
+done
+```
+
+### 14.11 CI/CD（GitHub Actions）
+
+1. 建立 Workload Identity Pool 與 GitHub Provider，限定 `attribute.repository=='CF-Sun/AllMoneyBack'`，授權 `amb-deployer`。
+2. 在 GitHub repo 的 Settings → Secrets and variables 設定 `GCP_PROJECT_ID`、`GCP_REGION`、`GCP_WIF_PROVIDER`、`GCP_DEPLOYER_SA`（不放任何金鑰檔）。
+3. Workflow（由 devops 交付）：PR 執行 `dotnet build`＋`dotnet test`；合併 main 後建映像並 `gcloud run deploy`。
+
+### 14.12 搬遷與切換
+
+依第 9.4 節 Runbook 執行。Migrator 以 Cloud Run Job 執行：
+
+```bash
+gcloud storage cp ./ledger.db gs://$BUCKET/migration/ledger.db
+gcloud run jobs deploy amb-migrator --image=$REGION-docker.pkg.dev/$PROJECT_ID/amb/migrator:v1 \
+  --region=$REGION --service-account=amb-run@$PROJECT_ID.iam.gserviceaccount.com \
+  --set-cloudsql-instances=$PROJECT_ID:$REGION:$SQL_INSTANCE --set-secrets=Db__Password=db-password:latest \
+  --args=--sqlite,gs://$BUCKET/migration/ledger.db,--dry-run
+gcloud run jobs execute amb-migrator --region=$REGION --wait
+# dry-run 通過、主管理員已登入後，移除 --dry-run 再執行一次
+```
+
+### 14.13 上架檢查表
+
+- [ ] `https://allmoneyback.howhan.com.tw` 憑證有效，`/healthz` 200
+- [ ] 主管理員 LINE 登入成功，`/admin/users` 可進入
+- [ ] Bot 認得主管理員（9.4 步驟 8）
+- [ ] Migrator 報告筆數、金額全部相等
+- [ ] 4 個 Cloud Scheduler 工作手動「強制執行」一次皆成功（`job_run` 有 DONE）
+- [ ] `gs://…-backups/backups/` 出現當日備份檔
+- [ ] 預算警示已設定
