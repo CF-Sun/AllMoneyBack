@@ -1,0 +1,180 @@
+using AllMoneyBack.Core.Data;
+using AllMoneyBack.Core.Domain;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+
+namespace AllMoneyBack.Infrastructure.Data;
+
+/// <summary>
+/// EF Core 對應 SA 規格書 4.3 DDL。實際建表由 Migrations/V001_Initial 執行 DDL 原文。
+/// </summary>
+public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IAppDb, IDataProtectionKeyContext
+{
+    public DbSet<AppUser> Users => Set<AppUser>();
+    public DbSet<TxnMethod> Methods => Set<TxnMethod>();
+    public DbSet<TxnCategory> Categories => Set<TxnCategory>();
+    public DbSet<LedgerRecord> Records => Set<LedgerRecord>();
+    public DbSet<UserSetting> UserSettings => Set<UserSetting>();
+    public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<JobRun> JobRuns => Set<JobRun>();
+    public DbSet<LineWebhookEvent> LineWebhookEvents => Set<LineWebhookEvent>();
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+
+    public void ClearTracker() => ChangeTracker.Clear();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<AppUser>(e =>
+        {
+            e.ToTable("app_user");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.LineUserId).HasColumnName("line_user_id").HasMaxLength(64).IsRequired();
+            e.Property(x => x.DisplayName).HasColumnName("display_name").HasMaxLength(100).IsRequired();
+            e.Property(x => x.PictureUrl).HasColumnName("picture_url").HasMaxLength(500);
+            e.Property(x => x.Role).HasColumnName("role");
+            e.Property(x => x.Status).HasColumnName("status");
+            e.Property(x => x.StatusChangedAt).HasColumnName("status_changed_at");
+            e.Property(x => x.StatusChangedBy).HasColumnName("status_changed_by");
+            e.Property(x => x.LastLoginAt).HasColumnName("last_login_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasIndex(x => x.LineUserId).IsUnique().HasDatabaseName("uq_app_user_line");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.StatusChangedBy).OnDelete(DeleteBehavior.NoAction);
+            e.Ignore(x => x.IsAdmin);
+            e.Ignore(x => x.IsActive);
+        });
+
+        MapLookup<TxnMethod>(b, "txn_method");
+        MapLookup<TxnCategory>(b, "txn_category");
+
+        b.Entity<LedgerRecord>(e =>
+        {
+            e.ToTable("ledger_record");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            e.Property(x => x.OwnerUserId).HasColumnName("owner_user_id");
+            e.Property(x => x.RecordDate).HasColumnName("record_date");
+            e.Property(x => x.Amount).HasColumnName("amount");
+            e.Property(x => x.TxnType).HasColumnName("txn_type");
+            e.Property(x => x.MethodId).HasColumnName("method_id");
+            e.Property(x => x.CategoryId).HasColumnName("category_id");
+            e.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
+            e.Property(x => x.Source).HasColumnName("source").HasMaxLength(10);
+            e.Property(x => x.DeletedAt).HasColumnName("deleted_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.Property(x => x.Version).IsRowVersion(); // xmin 樂觀鎖
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Method).WithMany().HasForeignKey(x => new { x.MethodId, x.TxnType })
+                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_record_method").OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Category).WithMany().HasForeignKey(x => new { x.CategoryId, x.TxnType })
+                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_record_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        b.Entity<UserSetting>(e =>
+        {
+            e.ToTable("user_setting");
+            e.HasKey(x => x.UserId);
+            e.Property(x => x.UserId).HasColumnName("user_id").ValueGeneratedNever();
+            e.Property(x => x.MonthlyBudget).HasColumnName("monthly_budget");
+            e.Property(x => x.PushDaily).HasColumnName("push_daily");
+            e.Property(x => x.PushMonthly).HasColumnName("push_monthly");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasOne<AppUser>().WithOne().HasForeignKey<UserSetting>(x => x.UserId);
+        });
+
+        b.Entity<BudgetAlert>(e =>
+        {
+            e.ToTable("budget_alert");
+            e.HasKey(x => new { x.UserId, x.YearMonth });
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.YearMonth).HasColumnName("year_month").HasMaxLength(7).IsFixedLength();
+            e.Property(x => x.Level).HasColumnName("level");
+            e.Property(x => x.AlertedAt).HasColumnName("alerted_at").HasDefaultValueSql("now()");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+
+        b.Entity<ChatMessage>(e =>
+        {
+            e.ToTable("chat_message");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.Channel).HasColumnName("channel").HasMaxLength(4);
+            e.Property(x => x.Role).HasColumnName("role").HasMaxLength(10);
+            e.Property(x => x.Kind).HasColumnName("kind").HasMaxLength(4);
+            e.Property(x => x.Content).HasColumnName("content").HasColumnType("jsonb");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId);
+        });
+
+        b.Entity<AuditLog>(e =>
+        {
+            e.ToTable("audit_log");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.ActorUserId).HasColumnName("actor_user_id");
+            e.Property(x => x.Source).HasColumnName("source").HasMaxLength(10);
+            e.Property(x => x.Action).HasColumnName("action").HasMaxLength(40);
+            e.Property(x => x.EntityType).HasColumnName("entity_type").HasMaxLength(30);
+            e.Property(x => x.EntityId).HasColumnName("entity_id").HasMaxLength(50);
+            e.Property(x => x.BeforeData).HasColumnName("before_data").HasColumnType("jsonb");
+            e.Property(x => x.AfterData).HasColumnName("after_data").HasColumnType("jsonb");
+            e.Property(x => x.IpAddress).HasColumnName("ip_address").HasColumnType("inet");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.ActorUserId);
+        });
+
+        b.Entity<JobRun>(e =>
+        {
+            e.ToTable("job_run");
+            e.HasKey(x => new { x.JobName, x.RunKey });
+            e.Property(x => x.JobName).HasColumnName("job_name").HasMaxLength(50);
+            e.Property(x => x.RunKey).HasColumnName("run_key").HasMaxLength(20);
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(10);
+            e.Property(x => x.StartedAt).HasColumnName("started_at").HasDefaultValueSql("now()");
+            e.Property(x => x.FinishedAt).HasColumnName("finished_at");
+            e.Property(x => x.Message).HasColumnName("message");
+        });
+
+        b.Entity<LineWebhookEvent>(e =>
+        {
+            e.ToTable("line_webhook_event");
+            e.HasKey(x => x.WebhookEventId);
+            e.Property(x => x.WebhookEventId).HasColumnName("webhook_event_id").HasMaxLength(64);
+            e.Property(x => x.ReceivedAt).HasColumnName("received_at").HasDefaultValueSql("now()");
+        });
+
+        b.Entity<DataProtectionKey>(e =>
+        {
+            e.ToTable("data_protection_keys");
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.FriendlyName).HasColumnName("friendly_name");
+            e.Property(x => x.Xml).HasColumnName("xml");
+        });
+    }
+
+    private static void MapLookup<T>(ModelBuilder b, string table) where T : LookupItem
+    {
+        b.Entity<T>(e =>
+        {
+            e.ToTable(table);
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.TxnType).HasColumnName("txn_type");
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(30).IsRequired();
+            e.Property(x => x.SortOrder).HasColumnName("sort_order");
+            e.Property(x => x.IsActive).HasColumnName("is_active");
+            e.Property(x => x.CreatedBy).HasColumnName("created_by");
+            e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasAlternateKey(x => new { x.Id, x.TxnType }).HasName($"uq_{table}_id_type");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
+        });
+    }
+}

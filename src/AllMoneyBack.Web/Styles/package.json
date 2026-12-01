@@ -1,0 +1,13 @@
+{
+  "name": "allmoneyback-styles",
+  "private": true,
+  "description": "產生 wwwroot/css/site.css 與複製 Chart.js（產物已提交，Docker 建置不需要 Node）",
+  "scripts": {
+    "build": "tailwindcss -i ./site.css -o ../wwwroot/css/site.css --minify && node copy-vendor.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.11",
+    "tailwindcss": "4.1.11",
+    "chart.js": "4.4.9"
+  }
+}

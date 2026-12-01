@@ -1,0 +1,14 @@
+@model AppUser
+<h1 class="mb-1 text-xl font-bold">帳號管理</h1>
+<p class="mb-4 text-sm text-gray-500">開通後對方才看得到資料。沒加 LINE Bot 好友的人收不到推播，開通時可提醒對方加入。</p>
+<div class="mb-4 flex overflow-hidden rounded-lg bg-white shadow-sm" id="tabs">
+    <button type="button" data-status="pending" class="tab-btn flex-1 px-4 py-2 text-sm font-medium">待開通</button>
+    <button type="button" data-status="active" class="tab-btn flex-1 px-4 py-2 text-sm font-medium">已開通</button>
+    <button type="button" data-status="disabled" class="tab-btn flex-1 px-4 py-2 text-sm font-medium">已停用</button>
+    <button type="button" data-status="rejected" class="tab-btn flex-1 px-4 py-2 text-sm font-medium">已拒絕</button>
+</div>
+<div id="users-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>
+
+@section Scripts {
+    <script src="/js/admin-users.js" asp-append-version="true"></script>
+}

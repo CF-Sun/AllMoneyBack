@@ -1,0 +1,40 @@
+namespace AllMoneyBack.Core.Errors;
+
+/// <summary>SA 規格書 6.1 錯誤碼</summary>
+public static class ErrorCodes
+{
+    public const string AuthRequired = "AUTH_REQUIRED";
+    public const string AccountNotActive = "ACCOUNT_NOT_ACTIVE";
+    public const string Forbidden = "FORBIDDEN";
+    public const string NotOwner = "NOT_OWNER";
+    public const string NotFound = "NOT_FOUND";
+    public const string ValidationFailed = "VALIDATION_FAILED";
+    public const string LookupInactiveOrTypeMismatch = "LOOKUP_INACTIVE_OR_TYPE_MISMATCH";
+    public const string LastActiveMethod = "LAST_ACTIVE_METHOD";
+    public const string CannotChangeSelf = "CANNOT_CHANGE_SELF";
+    public const string DuplicateName = "DUPLICATE_NAME";
+    public const string LookupInUse = "LOOKUP_IN_USE";
+    public const string ConcurrencyConflict = "CONCURRENCY_CONFLICT";
+    public const string InvalidStateTransition = "INVALID_STATE_TRANSITION";
+}
+
+/// <summary>業務錯誤，由 Web 層轉為 { code, message, traceId } 回應</summary>
+public class AppException(string code, int httpStatus, string message, IReadOnlyDictionary<string, string>? errors = null)
+    : Exception(message)
+{
+    public string Code { get; } = code;
+    public int HttpStatus { get; } = httpStatus;
+    public IReadOnlyDictionary<string, string>? Errors { get; } = errors;
+
+    public static AppException NotFound(string message = "找不到該筆紀錄") => new(ErrorCodes.NotFound, 404, message);
+    public static AppException NotOwner() => new(ErrorCodes.NotOwner, 403, "只能修改或刪除自己的紀錄");
+    public static AppException Forbidden() => new(ErrorCodes.Forbidden, 403, "需要主管理員權限");
+
+    public static AppException Validation(string message, IReadOnlyDictionary<string, string>? errors = null)
+        => new(ErrorCodes.ValidationFailed, 400, message, errors);
+
+    public static AppException LookupInvalid(string message = "方式或分類已停用，或與收支類型不符")
+        => new(ErrorCodes.LookupInactiveOrTypeMismatch, 422, message);
+
+    public static AppException Concurrency() => new(ErrorCodes.ConcurrencyConflict, 409, "資料已被其他人修改，請重新整理後再試");
+}

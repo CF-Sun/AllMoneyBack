@@ -1,0 +1,197 @@
+// 報表：範圍（我自己／指定某人／全部人合計）、統計卡片、分類統計、方式圓餅圖、趨勢長條圖、CSV、列印。只能看，不提供任何編輯入口。
+(function () {
+  "use strict";
+  const { api, esc, money, fmtDate, toast } = window.AMB;
+  const $ = (id) => document.getElementById(id);
+  const PIE_COLORS = ["#22c55e", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#64748b", "#ec4899"];
+
+  function quickRange(key) {
+    const now = new Date();
+    switch (key) {
+      case "lastMonth":
+        return { from: fmtDate(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: fmtDate(new Date(now.getFullYear(), now.getMonth(), 0)) };
+      case "7d": {
+        const f = new Date(now);
+        f.setDate(now.getDate() - 6);
+        return { from: fmtDate(f), to: fmtDate(now) };
+      }
+      case "30d": {
+        const f = new Date(now);
+        f.setDate(now.getDate() - 29);
+        return { from: fmtDate(f), to: fmtDate(now) };
+      }
+      case "year":
+        return { from: `${now.getFullYear()}-01-01`, to: fmtDate(now) };
+      default:
+        return { from: fmtDate(new Date(now.getFullYear(), now.getMonth(), 1)), to: fmtDate(new Date(now.getFullYear(), now.getMonth() + 1, 0)) };
+    }
+  }
+
+  const QUICK = [
+    ["thisMonth", "本月"],
+    ["lastMonth", "上月"],
+    ["7d", "近 7 天"],
+    ["30d", "近 30 天"],
+    ["year", "今年"],
+  ];
+
+  const init = quickRange("thisMonth");
+  const state = { scope: "me", userId: "", from: init.from, to: init.to, active: "thisMonth" };
+  let pieChart = null;
+  let trendChart = null;
+
+  function renderQuick() {
+    $("quick").innerHTML = QUICK.map(
+      ([k, label]) =>
+        `<button type="button" data-k="${k}" class="rounded-lg px-3 py-1.5 text-sm font-medium shadow-sm ${
+          state.active === k ? "bg-green-600 text-white" : "bg-white text-gray-600 hover:bg-gray-50"
+        }">${label}</button>`
+    ).join("");
+  }
+
+  function params() {
+    const p = new URLSearchParams({ scope: state.scope, from: state.from, to: state.to });
+    if (state.scope === "user") p.set("userId", state.userId);
+    return p;
+  }
+
+  async function load() {
+    $("from").value = state.from;
+    $("to").value = state.to;
+    renderQuick();
+    $("export").href = `/api/reports/export?${params()}`;
+    if (state.scope === "user" && !state.userId) return;
+    try {
+      render(await api("GET", `/api/reports?${params()}`));
+    } catch (err) {
+      $("report-body").innerHTML = `<div class="py-16 text-center text-red-500">${esc(err.message)}</div>`;
+      $("report-charts").classList.add("hidden");
+    }
+  }
+
+  function card(label, value, accent, sub) {
+    return `<div class="rounded-xl bg-white p-4 shadow-sm"><div class="text-xs text-gray-400">${label}</div>
+      <div class="mt-1 text-lg font-bold ${accent}">${value}</div>${sub ? `<div class="mt-0.5 text-xs text-gray-400">${sub}</div>` : ""}</div>`;
+  }
+
+  function scopeLabel(r) {
+    if (r.scope === "all") return "全部人合計";
+    if (r.scope === "user") {
+      const opt = $("scope-user").selectedOptions[0];
+      return opt ? esc(opt.textContent) : "指定某人";
+    }
+    return "我自己";
+  }
+
+  function render(r) {
+    const change = r.previous.changePct === null ? "上期無資料" : `較上期 ${r.previous.changePct >= 0 ? "▲" : "▼"} ${Math.abs(r.previous.changePct)}%`;
+    const net = r.net;
+    $("report-body").innerHTML = `<div class="space-y-4">
+      <p class="text-sm text-gray-500">範圍：${scopeLabel(r)}　統計期間：${esc(r.from)} ~ ${esc(r.to)}</p>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        ${card("總支出", money(r.totalExpense), "text-red-500", change)}
+        ${card("總收入", money(r.totalIncome), "text-green-600")}
+        ${card("淨額", `${net >= 0 ? "+" : "-"}${money(Math.abs(net))}`, net >= 0 ? "text-green-600" : "text-red-500")}
+        ${card("日均支出", money(r.dailyAvgExpense), "text-gray-800")}
+        ${card("總筆數", `${r.count} 筆`, "text-gray-800")}
+      </div>
+      <section class="rounded-xl bg-white p-4 shadow-sm">
+        <h3 class="mb-3 font-semibold text-gray-700">分類統計</h3>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          ${r.byCategory
+            .map((c) => {
+              const n = c.income - c.expense;
+              return `<div class="rounded-lg border border-gray-100 bg-gray-50 p-3">
+                <div class="flex items-center justify-between">
+                  <span class="rounded px-2 py-0.5 text-sm font-semibold ${c.categoryId === null ? "bg-gray-200 text-gray-600" : "bg-indigo-100 text-indigo-700"}">${esc(c.name)}</span>
+                  <span class="text-xs text-gray-400">${c.count} 筆</span>
+                </div>
+                <div class="mt-2 flex justify-between text-sm"><span class="text-gray-500">支出</span><span class="font-semibold text-red-500">${money(c.expense)}</span></div>
+                <div class="flex justify-between text-sm"><span class="text-gray-500">收入</span><span class="font-semibold text-green-600">${money(c.income)}</span></div>
+                <div class="mt-1 flex justify-between border-t border-gray-200 pt-1 text-sm"><span class="text-gray-500">淨額</span>
+                  <span class="font-bold ${n >= 0 ? "text-green-600" : "text-red-500"}">${n >= 0 ? "+" : "-"}${money(Math.abs(n))}</span></div>
+              </div>`;
+            })
+            .join("")}
+        </div>
+      </section>
+    </div>`;
+
+    $("report-charts").classList.remove("hidden");
+    $("trend-title").textContent = `支出趨勢（${r.trendUnit === "day" ? "按日" : "按月"}）`;
+
+    const pieData = r.byMethod.filter((m) => m.amount > 0);
+    $("pie-empty").classList.toggle("hidden", pieData.length > 0);
+    $("pie").parentElement.classList.toggle("hidden", pieData.length === 0);
+    if (pieChart) pieChart.destroy();
+    if (pieData.length > 0 && window.Chart) {
+      pieChart = new window.Chart($("pie"), {
+        type: "pie",
+        data: {
+          labels: pieData.map((m) => `${m.name} ${Math.round((m.amount / r.totalExpense) * 100)}%`),
+          datasets: [{ data: pieData.map((m) => m.amount), backgroundColor: pieData.map((_, i) => PIE_COLORS[i % PIE_COLORS.length]) }],
+        },
+        options: { maintainAspectRatio: false, plugins: { tooltip: { callbacks: { label: (c) => money(c.raw) } } } },
+      });
+    }
+
+    const hasTrend = r.trend.length > 0;
+    $("trend-empty").classList.toggle("hidden", hasTrend);
+    $("trend").parentElement.classList.toggle("hidden", !hasTrend);
+    if (trendChart) trendChart.destroy();
+    if (hasTrend && window.Chart) {
+      trendChart = new window.Chart($("trend"), {
+        type: "bar",
+        data: {
+          labels: r.trend.map((t) => t.label),
+          datasets: [{ label: "支出", data: r.trend.map((t) => t.expense), backgroundColor: "#ef4444", borderRadius: 3 }],
+        },
+        options: {
+          maintainAspectRatio: false,
+          scales: { x: { grid: { display: false } }, y: { ticks: { callback: (v) => money(v) } } },
+          plugins: { tooltip: { callbacks: { label: (c) => money(c.raw) } } },
+        },
+      });
+    }
+  }
+
+  async function init_() {
+    try {
+      const users = await api("GET", "/api/users/options");
+      $("scope-user").innerHTML =
+        '<option value="">請選擇…</option>' + users.map((u) => `<option value="${u.id}">${esc(u.name)}${u.isActive ? "" : "（已停用）"}</option>`).join("");
+    } catch (err) {
+      toast(err.message);
+    }
+    await load();
+  }
+
+  $("scope").addEventListener("change", (e) => {
+    state.scope = e.target.value;
+    $("scope-user").classList.toggle("hidden", state.scope !== "user");
+    if (state.scope === "user" && !state.userId) {
+      $("report-body").innerHTML = '<div class="py-16 text-center text-gray-400">請選擇要查看的人</div>';
+      $("report-charts").classList.add("hidden");
+    }
+    void load();
+  });
+  $("scope-user").addEventListener("change", (e) => {
+    state.userId = e.target.value;
+    void load();
+  });
+  $("quick").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-k]");
+    if (!b) return;
+    const r = quickRange(b.dataset.k);
+    Object.assign(state, r, { active: b.dataset.k });
+    void load();
+  });
+  $("apply").addEventListener("click", () => {
+    if (!$("from").value || !$("to").value) return;
+    Object.assign(state, { from: $("from").value, to: $("to").value, active: "" });
+    void load();
+  });
+  $("print").addEventListener("click", () => window.print());
+
+  void init_();
+})();

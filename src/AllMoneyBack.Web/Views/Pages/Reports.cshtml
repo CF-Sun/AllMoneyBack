@@ -1,0 +1,40 @@
+@model AppUser
+<div class="no-print mb-4 flex flex-wrap items-center gap-2">
+    <select id="scope" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none">
+        <option value="me">我自己</option>
+        <option value="user">指定某人</option>
+        <option value="all">全部人合計</option>
+    </select>
+    <select id="scope-user" class="hidden rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"></select>
+    <div id="quick" class="flex flex-wrap gap-2"></div>
+    <div class="flex items-center gap-1 rounded-lg bg-white px-2 py-1 shadow-sm">
+        <input type="date" id="from" class="rounded px-1 py-0.5 text-sm focus:outline-none" />
+        <span class="text-gray-400">~</span>
+        <input type="date" id="to" class="rounded px-1 py-0.5 text-sm focus:outline-none" />
+        <button type="button" id="apply" class="rounded bg-gray-800 px-2.5 py-1 text-sm text-white hover:bg-gray-700">查詢</button>
+    </div>
+    <div class="ml-auto flex gap-2">
+        <a id="export" href="#" class="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50">⬇ 匯出 CSV</a>
+        <button type="button" id="print" class="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50">🖨 列印</button>
+    </div>
+</div>
+
+<div id="report-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>
+
+<div id="report-charts" class="mt-4 hidden grid gap-4 lg:grid-cols-2">
+    <section class="rounded-xl bg-white p-4 shadow-sm">
+        <h3 class="mb-2 font-semibold text-gray-700">方式占比（支出）</h3>
+        <div class="relative h-64"><canvas id="pie"></canvas></div>
+        <p id="pie-empty" class="hidden py-10 text-center text-sm text-gray-400">期間內無支出資料</p>
+    </section>
+    <section class="rounded-xl bg-white p-4 shadow-sm">
+        <h3 id="trend-title" class="mb-2 font-semibold text-gray-700">支出趨勢</h3>
+        <div class="relative h-64"><canvas id="trend"></canvas></div>
+        <p id="trend-empty" class="hidden py-10 text-center text-sm text-gray-400">期間內無資料</p>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="/lib/chart.js/chart.umd.js"></script>
+    <script src="/js/reports.js" asp-append-version="true"></script>
+}

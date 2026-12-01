@@ -1,0 +1,29 @@
+@model AppUser
+<h1 class="mb-1 text-xl font-bold">方式與分類</h1>
+<p class="mb-4 text-sm text-gray-500">支出與收入各自一份清單。已被紀錄用到的項目只能停用、不能刪除；改名後舊紀錄會顯示新名稱。</p>
+<div class="mb-4 flex overflow-hidden rounded-lg bg-white shadow-sm">
+    <button type="button" data-kind="methods" class="kind-btn flex-1 px-4 py-2 text-sm font-medium">方式</button>
+    <button type="button" data-kind="categories" class="kind-btn flex-1 px-4 py-2 text-sm font-medium">分類</button>
+</div>
+<div class="grid gap-4 md:grid-cols-2">
+    <section class="rounded-xl bg-white p-4 shadow-sm" data-type="expense">
+        <h2 class="mb-3 font-semibold text-red-500">支出</h2>
+        <ul class="lookup-list space-y-1.5"></ul>
+        <form class="add-form mt-3 flex gap-2">
+            <input name="name" maxlength="30" placeholder="新增名稱" class="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none" />
+            <button type="submit" class="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">新增</button>
+        </form>
+    </section>
+    <section class="rounded-xl bg-white p-4 shadow-sm" data-type="income">
+        <h2 class="mb-3 font-semibold text-green-600">收入</h2>
+        <ul class="lookup-list space-y-1.5"></ul>
+        <form class="add-form mt-3 flex gap-2">
+            <input name="name" maxlength="30" placeholder="新增名稱" class="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none" />
+            <button type="submit" class="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">新增</button>
+        </form>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="/js/admin-lookups.js" asp-append-version="true"></script>
+}

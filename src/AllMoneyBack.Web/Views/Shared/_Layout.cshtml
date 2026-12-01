@@ -1,0 +1,57 @@
+@model AppUser
+@{
+    var pageKey = ViewData["Page"] as string ?? "";
+    var tokens = Antiforgery.GetAndStoreTokens(Context);
+    var isAdmin = Model?.Role == UserRole.Admin;
+    var links = new List<(string Href, string Label, string Key)>
+    {
+        ("/records", "帳務紀錄", "Records"),
+        ("/reports", "報表", "Reports"),
+        ("/trash", "垃圾桶", "Trash"),
+        ("/settings", "設定", "Settings"),
+    };
+    if (isAdmin)
+    {
+        links.Add(("/admin/users", "帳號管理", "AdminUsers"));
+        links.Add(("/admin/lookups", "方式與分類", "AdminLookups"));
+    }
+}
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+    <partial name="_Head" />
+    <meta name="csrf-token" content="@tokens.RequestToken" />
+    <title>@ViewData["Title"] - AllMoneyBack 記帳</title>
+</head>
+<body class="min-h-screen bg-gray-50 text-gray-900" data-page="@pageKey" data-me="@Model?.Id" data-admin="@(isAdmin ? "1" : "0")">
+    <header class="no-print sticky top-0 z-40 border-b border-gray-200 bg-white/90 backdrop-blur">
+        <div class="mx-auto flex max-w-5xl items-center gap-1 px-4 py-2">
+            <a href="/records" class="mr-3 flex items-center gap-1 text-lg font-bold text-green-600">
+                <span>💰</span><span class="hidden sm:inline">AllMoneyBack</span>
+            </a>
+            <nav class="flex flex-1 gap-1 overflow-x-auto">
+                @foreach (var l in links)
+                {
+                    <a href="@l.Href" class="whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition @(l.Key == pageKey ? "bg-green-600 text-white" : "text-gray-600 hover:bg-gray-100")">@l.Label</a>
+                }
+            </nav>
+            <span class="hidden whitespace-nowrap text-sm text-gray-500 md:inline">@Model?.DisplayName</span>
+            <form method="post" action="/auth/logout" class="inline">
+                <input type="hidden" name="__RequestVerificationToken" value="@tokens.RequestToken" />
+                <button type="submit" class="whitespace-nowrap rounded-lg px-3 py-1.5 text-sm text-gray-500 hover:bg-gray-100">登出</button>
+            </form>
+        </div>
+    </header>
+
+    <main class="mx-auto max-w-5xl px-4 py-4 pb-32">
+        @RenderBody()
+    </main>
+
+    <partial name="_Chat" />
+    <div id="toast" class="fixed bottom-24 left-1/2 z-[60] hidden -translate-x-1/2 rounded-full bg-gray-900 px-4 py-2 text-sm text-white shadow-lg"></div>
+
+    <script src="/js/app.js" asp-append-version="true"></script>
+    <script src="/js/chat.js" asp-append-version="true"></script>
+    @RenderSection("Scripts", required: false)
+</body>
+</html>

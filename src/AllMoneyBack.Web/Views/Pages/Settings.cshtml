@@ -1,0 +1,39 @@
+@model AppUser
+<div class="max-w-lg">
+    <h1 class="mb-4 text-xl font-bold">設定</h1>
+    <p class="mb-4 text-sm text-gray-500">這裡的設定只影響你自己。</p>
+
+    <section class="mb-4 rounded-xl bg-white p-5 shadow-sm">
+        <h2 class="font-semibold text-gray-700">月預算提醒</h2>
+        <p class="mt-1 text-sm text-gray-500">設定每月預算，你自己的支出達 80% / 100% 時透過 LINE 推播提醒。</p>
+        <div class="mt-3 flex gap-2">
+            <input id="budget" type="number" inputmode="numeric" min="0" max="99999999" placeholder="0 = 不啟用"
+                   class="flex-1 rounded-lg border border-gray-300 px-3 py-2 focus:border-green-500 focus:outline-none" />
+            <button type="button" id="save-budget" class="rounded-lg bg-green-600 px-4 py-2 font-medium text-white hover:bg-green-700">儲存</button>
+        </div>
+    </section>
+
+    <section class="mb-4 rounded-xl bg-white p-5 shadow-sm">
+        <h2 class="mb-3 font-semibold text-gray-700">LINE 推播</h2>
+        <label class="flex cursor-pointer items-center justify-between py-2">
+            <span class="text-sm text-gray-700">每晚 22:00 推播當日摘要</span>
+            <input type="checkbox" id="push-daily" class="toggle" />
+        </label>
+        <label class="flex cursor-pointer items-center justify-between py-2">
+            <span class="text-sm text-gray-700">每月 1 日推播上月報表摘要</span>
+            <input type="checkbox" id="push-monthly" class="toggle" />
+        </label>
+        <p class="mt-2 text-xs text-gray-400">需先加入 LINE Bot 好友才收得到推播。</p>
+    </section>
+
+    <section class="rounded-xl bg-white p-5 shadow-sm">
+        <h2 class="mb-3 font-semibold text-gray-700">連線狀態</h2>
+        <div class="flex items-center justify-between py-1.5"><span class="text-sm text-gray-700">Claude API（對話記帳）</span><span id="st-claude" class="rounded-full px-2.5 py-0.5 text-xs font-medium"></span></div>
+        <div class="flex items-center justify-between py-1.5"><span class="text-sm text-gray-700">LINE Messaging API（Bot / 推播）</span><span id="st-line" class="rounded-full px-2.5 py-0.5 text-xs font-medium"></span></div>
+        <p class="mt-2 text-xs text-gray-400">金鑰存放於 GCP Secret Manager，由系統管理者設定。</p>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="/js/settings.js" asp-append-version="true"></script>
+}
