@@ -1,7 +1,7 @@
 // 帳務紀錄：列表／月曆、篩選（含記錄人）、新增／編輯／刪除（只限自己的紀錄）
 (function () {
   "use strict";
-  const { api, esc, money, pad, today, toast, ownerLabel, lookupLabel } = window.AMB;
+  const { api, esc, money, pad, today, uuid, toast, ownerLabel, lookupLabel } = window.AMB;
   const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
   const TYPE_LABEL = { expense: "支出", income: "收入" };
 
@@ -198,6 +198,7 @@
 
   function openForm(rec) {
     const readOnly = rec && !rec.canEdit;
+    const idemKey = rec ? null : uuid(); // [新增] 開表單時產生，儲存失敗重試沿用同一個 key
     const f = {
       date: rec ? rec.date : today(),
       amount: rec ? String(rec.amount) : "",
@@ -320,7 +321,7 @@
       btn.textContent = "儲存中…";
       try {
         if (rec) await api("PUT", `/api/records/${rec.id}`, { ...payload, version: rec.version });
-        else await api("POST", "/api/records", payload);
+        else await api("POST", "/api/records", payload, { "Idempotency-Key": idemKey });
         close();
         toast("已儲存 ✓");
         void load();

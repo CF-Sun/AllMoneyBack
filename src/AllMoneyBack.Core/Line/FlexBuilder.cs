@@ -7,7 +7,7 @@ namespace AllMoneyBack.Core.Line;
 /// <summary>記帳確認 Flex 卡片（照搬現行，「付款」改為「方式」，US-12）</summary>
 public static class FlexBuilder
 {
-    public static string Money(int n) => "$" + n.ToString("#,0", CultureInfo.InvariantCulture);
+    public static string Money(long n) => "$" + n.ToString("#,0", CultureInfo.InvariantCulture);
 
     public static JsonObject RecordCard(string title, RecordDto r)
     {

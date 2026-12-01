@@ -37,11 +37,26 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
         return Ok(result);
     }
 
+    /// <summary>[新增] POST 冪等鍵 header（SA 15.5）</summary>
+    public const string IdempotencyKeyHeader = "Idempotency-Key";
+
+    public const string IdempotentReplayHeader = "Idempotent-Replay";
+
     [HttpPost("records")]
     public async Task<IActionResult> Create([FromBody] RecordRequest req, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
-        var rec = await records.CreateAsync(me.Id, new RecordCreate
+
+        // [新增] Idempotency-Key（uuid，選填）：同一人同一 key 再送回 200 與第一次那筆，加 Idempotent-Replay: true
+        Guid? key = null;
+        if (Request.Headers.TryGetValue(IdempotencyKeyHeader, out var raw) && !string.IsNullOrWhiteSpace(raw.ToString()))
+        {
+            key = Guid.TryParse(raw.ToString(), out var g) && g != Guid.Empty
+                ? g
+                : throw AppException.Validation("Idempotency-Key 需為 uuid", new Dictionary<string, string> { [IdempotencyKeyHeader] = "需為 uuid" });
+        }
+
+        var (rec, replay) = await records.CreateWithReplayAsync(me.Id, new RecordCreate
         {
             Date = ApiHelpers.ParseDate(req.Date, "date"),
             Amount = req.Amount!.Value,
@@ -49,7 +64,14 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
             MethodId = req.MethodId!.Value,
             CategoryId = req.CategoryId,
             Note = req.Note,
+            ClientRequestId = key,
         }, RecordSources.WebForm, ct);
+        if (replay)
+        {
+            Response.Headers[IdempotentReplayHeader] = "true";
+            return Ok(rec);
+        }
+
         await budget.CheckAsync(me.Id, ct);
         return StatusCode(201, rec);
     }
@@ -58,9 +80,11 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
     public async Task<IActionResult> Update(Guid id, [FromBody] RecordRequest req, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
-        uint? version = null;
-        if (!string.IsNullOrEmpty(req.Version))
-            version = uint.TryParse(req.Version, out var v) ? v : throw AppException.Validation("version 格式錯誤");
+        // [調整] BUG-15：version 必填（SA 15.5），沒帶或格式錯誤回 400 VALIDATION_FAILED（errors.version）
+        if (string.IsNullOrWhiteSpace(req.Version))
+            throw AppException.Validation("缺少 version，請重新整理後再試", new Dictionary<string, string> { ["version"] = "必填" });
+        if (!uint.TryParse(req.Version, out var version))
+            throw AppException.Validation("version 格式錯誤", new Dictionary<string, string> { ["version"] = "格式錯誤" });
 
         var (_, after) = await records.UpdateAsync(me.Id, id, new RecordPatch
         {

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using AllMoneyBack.Core.Data;
 using AllMoneyBack.Core.Domain;
 using AllMoneyBack.Core.Errors;
@@ -34,14 +36,29 @@ public class LookupService(IAppDb db, AuditService audit, AppTime time)
 
     public static string Label(LookupKind kind) => kind == LookupKind.Method ? "方式" : "分類";
 
-    /// <summary>名稱正規化：去頭尾空白，1～30 字</summary>
+    /// <summary>名稱正規化：去頭尾空白，1～30 字；[調整] D9 補充：不得含 Unicode Cc、Cf、Zl、Zp 類字元（換行、零寬字元等）</summary>
     public static string NormalizeName(string? name)
     {
         var n = (name ?? "").Trim();
         if (n.Length == 0) throw AppException.Validation("名稱不可空白", new Dictionary<string, string> { ["name"] = "必填" });
         if (n.Length > MaxNameLength)
             throw AppException.Validation($"名稱最多 {MaxNameLength} 字", new Dictionary<string, string> { ["name"] = $"最多 {MaxNameLength} 字" });
+        if (HasForbiddenChars(n))
+            throw AppException.Validation("名稱不可包含換行、控制字元或零寬字元", new Dictionary<string, string> { ["name"] = "含不允許的字元" });
         return n;
+    }
+
+    /// <summary>[新增] 是否含 Unicode Cc（控制）、Cf（格式，如零寬字元）、Zl（行分隔）、Zp（段落分隔）類字元</summary>
+    public static bool HasForbiddenChars(string s)
+    {
+        foreach (var rune in s.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+                return true;
+        }
+
+        return false;
     }
 
     private IQueryable<LookupItem> Set(LookupKind kind) => kind == LookupKind.Method ? db.Methods : db.Categories;
@@ -78,9 +95,13 @@ public class LookupService(IAppDb db, AuditService audit, AppTime time)
         item.UpdatedAt = now;
         if (item is TxnMethod m) db.Methods.Add(m); else db.Categories.Add((TxnCategory)item);
 
-        await SaveUniqueAsync(kind, type, n, ct);
-        audit.Add(actorId, AuditSources.Web, "LOOKUP_CREATE", EntityType(kind), item.Id.ToString(), after: ToDto(item));
-        await db.SaveChangesAsync(ct);
+        // [調整] BUG-17：新增與稽核同一交易（稽核需要資料庫產生的 id，所以分兩次 SaveChanges）
+        await DbTx.RunAsync(db, async () =>
+        {
+            await SaveUniqueAsync(kind, type, n, ct);
+            audit.Add(actorId, AuditSources.Web, "LOOKUP_CREATE", EntityType(kind), item.Id.ToString(), after: ToDto(item));
+            await db.SaveChangesAsync(ct);
+        }, ct);
         return ToDto(item);
     }
 
@@ -102,6 +123,18 @@ public class LookupService(IAppDb db, AuditService audit, AppTime time)
 
     public async Task<LookupDto> SetActiveAsync(long actorId, LookupKind kind, int id, bool active, CancellationToken ct = default)
     {
+        if (active || kind != LookupKind.Method) return await SetActiveCoreAsync(actorId, kind, id, active, ct);
+
+        // [調整] BUG-08：停用方式時，同一交易先鎖住該類型全部方式再計算剩餘啟用數（SA 15.6 D8 並行）
+        return await DbTx.RunAsync(db, async () =>
+        {
+            await LockMethodsAsync(id, ct);
+            return await SetActiveCoreAsync(actorId, kind, id, active, ct);
+        }, ct);
+    }
+
+    private async Task<LookupDto> SetActiveCoreAsync(long actorId, LookupKind kind, int id, bool active, CancellationToken ct)
+    {
         var item = await FindTrackedAsync(kind, id, ct);
         var before = ToDto(item);
         if (item.IsActive == active) return before;
@@ -120,6 +153,18 @@ public class LookupService(IAppDb db, AuditService audit, AppTime time)
         audit.Add(actorId, AuditSources.Web, active ? "LOOKUP_ENABLE" : "LOOKUP_DISABLE", EntityType(kind), id.ToString(), before, ToDto(item));
         await db.SaveChangesAsync(ct);
         return ToDto(item);
+    }
+
+    /// <summary>
+    /// [新增] BUG-08：SELECT id FROM txn_method WHERE txn_type = @t FOR UPDATE。
+    /// 須在交易內呼叫；鎖住後再讀取的資料（READ COMMITTED）會看到另一個交易已提交的停用結果。
+    /// </summary>
+    private async Task LockMethodsAsync(int methodId, CancellationToken ct)
+    {
+        var type = await db.Methods.AsNoTracking().Where(x => x.Id == methodId).Select(x => (TxnType?)x.TxnType).FirstOrDefaultAsync(ct);
+        if (type is null) return; // 找不到交給後續流程回 404
+        var t = (short)type.Value;
+        await db.Database.ExecuteSqlAsync($"SELECT id FROM txn_method WHERE txn_type = {t} FOR UPDATE", ct);
     }
 
     /// <summary>整份排序：ids 必須剛好是該類型的全部項目</summary>
@@ -151,6 +196,22 @@ public class LookupService(IAppDb db, AuditService audit, AppTime time)
 
     /// <summary>刪除：只有沒被任何紀錄（含垃圾桶）用到時才可以刪</summary>
     public async Task DeleteAsync(long actorId, LookupKind kind, int id, CancellationToken ct = default)
+    {
+        if (kind != LookupKind.Method)
+        {
+            await DeleteCoreAsync(actorId, kind, id, ct);
+            return;
+        }
+
+        // [調整] BUG-08：刪除方式時同樣先鎖再算剩餘啟用數
+        await DbTx.RunAsync(db, async () =>
+        {
+            await LockMethodsAsync(id, ct);
+            await DeleteCoreAsync(actorId, kind, id, ct);
+        }, ct);
+    }
+
+    private async Task DeleteCoreAsync(long actorId, LookupKind kind, int id, CancellationToken ct)
     {
         var item = await FindTrackedAsync(kind, id, ct);
         var inUse = kind == LookupKind.Method
@@ -195,10 +256,16 @@ public class LookupService(IAppDb db, AuditService audit, AppTime time)
         {
             await db.SaveChangesAsync(ct);
         }
+        catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+        {
+            // [調整] BUG-16：只有 SqlState 23505 才是名稱重複；其他錯誤往外丟（回 500）
+            db.ClearTracker();
+            throw new AppException(ErrorCodes.DuplicateName, 409, $"「{type.ToLabel()}」已有同名的{Label(kind)}「{name}」");
+        }
         catch (DbUpdateException)
         {
             db.ClearTracker();
-            throw new AppException(ErrorCodes.DuplicateName, 409, $"「{type.ToLabel()}」已有同名的{Label(kind)}「{name}」");
+            throw;
         }
     }
 }

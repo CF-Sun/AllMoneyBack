@@ -67,6 +67,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             e.Property(x => x.Version).IsRowVersion(); // xmin 樂觀鎖
+            e.Property(x => x.ClientRequestId).HasColumnName("client_request_id"); // [新增] V002 冪等鍵
+            // 部分索引不涵蓋 client_request_id 為 NULL 的列，保留 owner_user_id 的一般索引
+            e.HasIndex(x => x.OwnerUserId).HasDatabaseName("IX_ledger_record_owner_user_id");
+            e.HasIndex(x => new { x.OwnerUserId, x.ClientRequestId }).IsUnique()
+                .HasDatabaseName("ux_record_owner_client_req").HasFilter("client_request_id IS NOT NULL");
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.NoAction);
             e.HasOne(x => x.Method).WithMany().HasForeignKey(x => new { x.MethodId, x.TxnType })
                 .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_record_method").OnDelete(DeleteBehavior.NoAction);
@@ -138,6 +143,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.StartedAt).HasColumnName("started_at").HasDefaultValueSql("now()");
             e.Property(x => x.FinishedAt).HasColumnName("finished_at");
             e.Property(x => x.Message).HasColumnName("message");
+            e.Property(x => x.Attempts).HasColumnName("attempts").HasDefaultValue((short)1); // [新增] V002
         });
 
         b.Entity<LineWebhookEvent>(e =>

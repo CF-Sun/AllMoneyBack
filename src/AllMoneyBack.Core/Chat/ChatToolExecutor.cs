@@ -38,14 +38,17 @@ public class ChatToolExecutor(
         }
         catch (AppException ex) when (ex.Code is ErrorCodes.NotOwner or ErrorCodes.NotFound)
         {
+            records.DiscardChanges(); // [新增] BUG-01：失敗時清 ChangeTracker
             return Error(NotFoundMessage);
         }
         catch (AppException ex)
         {
+            records.DiscardChanges();
             return Error(ex.Message);
         }
         catch (ToolInputException ex)
         {
+            records.DiscardChanges();
             return Error(ex.Message);
         }
     }
@@ -114,7 +117,25 @@ public class ChatToolExecutor(
             Note = Str(input, "note"),
         }, source, ct);
         await budget.CheckAsync(me, ct);
-        return Ok(new { ok = true, before = Brief(before), after = Brief(after) });
+
+        // [新增] D16：改類型時系統自動調整的方式／分類，回傳給 Claude 逐項告知使用者
+        var adjusted = new Dictionary<string, object>();
+        if (before.Type != after.Type)
+        {
+            // 依名稱比較：支出「現金」換成收入「現金」對使用者來說沒有改變
+            if (methodName is null && !NameEq(before.Method.Name, after.Method.Name))
+                adjusted["method"] = new { from = before.Method.Name, to = after.Method.Name };
+            if (!setCategory && !NameEq(before.Category?.Name ?? "", after.Category?.Name ?? ""))
+                adjusted["category"] = new
+                {
+                    from = before.Category?.Name ?? ReportService.Uncategorized,
+                    to = after.Category?.Name ?? ReportService.Uncategorized,
+                };
+        }
+
+        return adjusted.Count == 0
+            ? Ok(new { ok = true, before = Brief(before), after = Brief(after) })
+            : Ok(new { ok = true, before = Brief(before), after = Brief(after), adjusted });
     }
 
     private async Task<ToolResult> DeleteAsync(JsonObject input, CancellationToken ct)
@@ -158,7 +179,7 @@ public class ChatToolExecutor(
         }
 
         var limit = Math.Clamp(Int(input, "limit") ?? 50, 1, 200);
-        var result = await records.QueryAsync(me, new RecordFilter
+        var filter = new RecordFilter
         {
             From = ParseDate(Str(input, "from")),
             To = ParseDate(Str(input, "to")),
@@ -169,15 +190,19 @@ public class ChatToolExecutor(
             UncategorizedOnly = categoryName == "none",
             OwnerId = me, // 只查自己（D10）
             Limit = limit,
-        }, ct);
+        };
+        var rows = (await records.QueryAsync(me, filter, ct)).Items;
 
-        var rows = result.Items;
+        // [調整] BUG-03：筆數與合計以 SQL 彙總全部符合條件的紀錄，不受 limit 影響（SA 15.5）
+        var summary = await records.SummarizeAsync(filter, ct);
         return Ok(new
         {
             ok = true,
-            count = rows.Count,
-            total_expense = rows.Where(r => r.Type == "expense").Sum(r => r.Amount),
-            total_income = rows.Where(r => r.Type == "income").Sum(r => r.Amount),
+            count = summary.Count,
+            total_expense = summary.TotalExpense,
+            total_income = summary.TotalIncome,
+            returned = rows.Count,
+            truncated = summary.Count > rows.Count,
             records = rows.Select(Brief),
         });
     }

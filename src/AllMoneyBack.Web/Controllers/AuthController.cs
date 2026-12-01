@@ -10,13 +10,20 @@ namespace AllMoneyBack.Web.Controllers;
 
 /// <summary>LINE 登入（US-01）。原本的單一密碼登入已移除。</summary>
 [Route("auth")]
-public class AuthController(IAuthenticationSchemeProvider schemes, IWebHostEnvironment env, IConfiguration config, UserService users) : Controller
+public class AuthController(IAuthenticationSchemeProvider schemes, IWebHostEnvironment env, IConfiguration config, UserService users, CurrentUser current) : Controller
 {
     [HttpGet("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login()
     {
-        if (User.Identity?.IsAuthenticated == true) return Redirect("/records");
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            if (await current.GetAsync() is not null) return Redirect("/records");
+
+            // [調整] BUG-10：Cookie 對應的使用者已被刪 → 先登出清 Cookie，再走一般登入流程
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
+
         if (await schemes.GetSchemeAsync(AuthSchemes.Line) is null)
             return View("Message", new MessageModel("LINE 登入尚未設定", "請系統管理者設定 Line:Login:ChannelId 與 ChannelSecret。", "重新整理", "/auth/login"));
         return Challenge(new AuthenticationProperties { RedirectUri = "/records" }, AuthSchemes.Line);

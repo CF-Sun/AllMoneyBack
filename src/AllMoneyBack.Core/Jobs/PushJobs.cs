@@ -34,8 +34,8 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
         var d = DateRange.Fmt(date);
         if (rows.Count == 0) return $"📋 {d} 今日沒有任何記帳紀錄。別忘了記帳喔！";
 
-        var expense = rows.Where(r => r.TxnType == TxnType.Expense).Sum(r => r.Amount);
-        var income = rows.Where(r => r.TxnType == TxnType.Income).Sum(r => r.Amount);
+        var expense = rows.Where(r => r.TxnType == TxnType.Expense).Sum(r => (long)r.Amount); // [調整] BUG-07 long
+        var income = rows.Where(r => r.TxnType == TxnType.Income).Sum(r => (long)r.Amount); // [調整] BUG-07 long
         var sb = new StringBuilder($"📋 {d} 今日摘要\n支出 {FlexBuilder.Money(expense)}");
         if (income > 0) sb.Append($"，收入 {FlexBuilder.Money(income)}");
         sb.Append($"，共 {rows.Count} 筆");

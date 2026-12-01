@@ -4,8 +4,8 @@
 
   const token = document.querySelector('meta[name="csrf-token"]')?.content ?? "";
 
-  async function api(method, url, body) {
-    const opts = { method, headers: { Accept: "application/json" }, credentials: "same-origin" };
+  async function api(method, url, body, headers) {
+    const opts = { method, headers: { Accept: "application/json", ...(headers || {}) }, credentials: "same-origin" };
     if (method !== "GET") opts.headers["RequestVerificationToken"] = token;
     if (body !== undefined) {
       opts.headers["Content-Type"] = "application/json";
@@ -46,8 +46,18 @@
   }
 
   function today() {
-    // 以台北時間計算今天
-    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
+    // [調整] BUG-14：優先用後端回傳的台北日期（版面 body data-today），沒有才用瀏覽器以 Asia/Taipei 換算
+    return document.body.dataset.today || new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
+  }
+
+  // [新增] 冪等鍵（Idempotency-Key）：開表單時產生、重試沿用
+  function uuid() {
+    if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+    const b = window.crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   }
 
   let toastTimer;
@@ -75,6 +85,7 @@
     pad,
     fmtDate,
     today,
+    uuid,
     toast,
     ownerLabel,
     lookupLabel,

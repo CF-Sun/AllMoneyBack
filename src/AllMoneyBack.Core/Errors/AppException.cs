@@ -16,6 +16,8 @@ public static class ErrorCodes
     public const string LookupInUse = "LOOKUP_IN_USE";
     public const string ConcurrencyConflict = "CONCURRENCY_CONFLICT";
     public const string InvalidStateTransition = "INVALID_STATE_TRANSITION";
+    public const string RateLimited = "RATE_LIMITED"; // [新增] SA 15.5
+    public const string JobRunning = "JOB_RUNNING"; // [新增] SA 15.5
 }
 
 /// <summary>業務錯誤，由 Web 層轉為 { code, message, traceId } 回應</summary>

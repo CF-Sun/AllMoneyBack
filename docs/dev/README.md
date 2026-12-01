@@ -1,6 +1,6 @@
 # 開發交付文件
 
-依 `docs/sa/AllMoneyBack-改版SA規格書.md`（v1.0）實作。本文件說明專案結構、本機開發、設定值、測試、舊資料搬遷與維運腳本。
+依 `docs/sa/AllMoneyBack-改版SA規格書.md`（v1.1，含第 16 節 Dev 修正清單）實作。本文件說明專案結構、本機開發、設定值、測試、舊資料搬遷與維運腳本。
 
 ## 專案結構
 
@@ -48,6 +48,8 @@ ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機
 | `Line__Bot__ChannelSecret`／`Line__Bot__AccessToken` | Messaging API channel（webhook 簽章驗證、回覆與推播） |
 | `Anthropic__ApiKey`／`Anthropic__Model` | AI 對話記帳 |
 | `Backup__Bucket` | 每日備份匯出的 GCS bucket |
+| `Backup__ExportTimeoutSeconds` | 匯出輪詢上限，預設 `480`（Cloud Run `--timeout=600`、Scheduler `--attempt-deadline=630s`，SA 15.7） |
+| `Chat__RateLimitPerMinute` | 對話記帳限流，每人每分鐘次數，預設 `10`（網站與 LINE 共用，SA 15.3） |
 | `Jobs__Audience` | Cloud Scheduler OIDC token 的 audience，預設同 `App__BaseUrl` |
 | `Jobs__ServiceAccountEmail` | 允許呼叫 `/internal/jobs/*` 的 Scheduler 服務帳號 |
 | `PORT` | Cloud Run 指定的埠號 |
@@ -55,6 +57,7 @@ ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機
 LINE Developers 後台：Login callback 設為 `<BaseUrl>/auth/line/callback`，Messaging API webhook 設為 `<BaseUrl>/webhooks/line`。
 
 排程（Cloud Scheduler → POST，OIDC 驗證）：`/internal/jobs/backup`、`/internal/jobs/purge-trash`、`/internal/jobs/push-daily`、`/internal/jobs/push-monthly`。同一工作同一期間只會執行一次（`job_run` 表）。
+v1.1 起：FAILED 或 RUNNING 超過 12 分鐘可由重試接手（`attempts` 加 1）；執行中未超過 12 分鐘回 **409 `JOB_RUNNING`**，讓 Scheduler 依退避重試。備份重試時若 Cloud SQL 還在匯出同一個檔名，會接續輪詢而不重新匯出。
 
 ## 測試
 
@@ -64,6 +67,12 @@ dotnet test
 ```
 
 每個整合測試會建立獨立的暫時資料庫，結束後刪除。
+
+QA 的缺陷重現測試（`Category("KnownDefect")`）已全部修正並併入一般測試，可用 `dotnet test --filter "TestCategory=KnownDefect"` 單獨回歸。SA 15.9 回歸重點的對應測試在 `V11FixTests.cs`、`V11WebTests.cs`。
+
+## v1.1 資料庫異動（V002）
+
+EF Core Migration `V002_QaFixes`（SA 15.4）：`job_run.attempts smallint NOT NULL DEFAULT 1`、`ledger_record.client_request_id uuid NULL` 與部分唯一索引 `ux_record_owner_client_req`。啟動時自動套用；回復用 `dotnet ef database update V001_Initial`（先把程式回退到 v1.0 映像）。
 
 ## 舊資料搬遷
 
@@ -86,3 +95,5 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
 ## 與 SA 規格的差異
 
 - SA 2.4 建議使用 Anthropic .NET SDK；實作改以 `HttpClient` 直接呼叫 Messages API（相依少、易於測試替身），行為與規格相同。
+- SA 15.7「業務異動與 audit_log 同一次 SaveChanges」：紀錄修改、刪除、還原與新增方式／分類，稽核內容需要資料庫產生的值（xmin 版本、識別碼），改以**同一個交易**內兩次 SaveChanges 實作，任一步失敗整筆回復，效果與規格相同。
+- SA 15.7「稽核 IP 只信任 `X-Forwarded-For` 倒數第 2 個」：規格要求先在練習版印出原始 header 確認位置，GCP 尚未建立，本次未調整。

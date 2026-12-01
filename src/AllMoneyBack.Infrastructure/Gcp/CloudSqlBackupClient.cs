@@ -12,8 +12,11 @@ public class BackupOptions
     /// <summary>備份 bucket 名稱（不含 gs://）</summary>
     public string Bucket { get; set; } = "";
 
-    /// <summary>輪詢匯出作業的上限時間</summary>
-    public int ExportTimeoutSeconds { get; set; } = 240;
+    /// <summary>輪詢匯出作業的上限時間（[調整] BUG-12：240 → 480 秒，SA 15.7）</summary>
+    public int ExportTimeoutSeconds { get; set; } = 480;
+
+    /// <summary>[新增] 輪詢間隔（毫秒）</summary>
+    public int ExportPollMilliseconds { get; set; } = 3000;
 }
 
 /// <summary>
@@ -23,27 +26,57 @@ public class CloudSqlBackupClient(HttpClient http, GcpMetadataToken token, IOpti
 {
     public bool IsConfigured => !string.IsNullOrEmpty(backup.Value.Bucket) && db.Value.InstanceParts is not null;
 
+    /// <summary>
+    /// [調整] BUG-12：匯出可接續（SA 15.2）。先查 operations 有沒有今天這個檔名的 EXPORT：
+    /// 執行中 → 接續輪詢；已完成且無錯誤 → 直接回傳；沒有或失敗 → 呼叫 instances.export；
+    /// 回 409（operationInProgress，同時只能一個匯出）→ 回頭再查。輪詢上限 ExportTimeoutSeconds（480 秒）。
+    /// </summary>
     public async Task ExportAsync(string objectName, CancellationToken ct = default)
     {
         var (project, _, instance) = db.Value.InstanceParts ?? throw new InvalidOperationException("Db:Instance 未設定");
-        var body = new JsonObject
-        {
-            ["exportContext"] = new JsonObject
-            {
-                ["fileType"] = "SQL",
-                ["uri"] = $"gs://{backup.Value.Bucket}/{objectName}",
-                ["databases"] = new JsonArray(db.Value.Name),
-            },
-        };
-        var op = await SendJsonAsync(HttpMethod.Post,
-            $"https://sqladmin.googleapis.com/v1/projects/{Uri.EscapeDataString(project)}/instances/{Uri.EscapeDataString(instance)}/export", body, ct);
-        var opName = op["name"]?.GetValue<string>() ?? throw new InvalidOperationException("匯出作業沒有回傳 operation 名稱");
-
+        var uri = $"gs://{backup.Value.Bucket}/{objectName}";
+        var baseUrl = $"https://sqladmin.googleapis.com/v1/projects/{Uri.EscapeDataString(project)}";
         var deadline = DateTimeOffset.UtcNow.AddSeconds(backup.Value.ExportTimeoutSeconds);
+        var poll = TimeSpan.FromMilliseconds(Math.Max(1, backup.Value.ExportPollMilliseconds));
+
+        string? opName = null;
+        while (opName is null)
+        {
+            var existing = await FindExportAsync(baseUrl, instance, uri, ct);
+            var status = existing?["status"]?.GetValue<string>();
+            if (existing is not null && status is "PENDING" or "RUNNING")
+            {
+                opName = existing["name"]?.GetValue<string>();
+                break;
+            }
+
+            if (existing is not null && status == "DONE" && existing["error"] is null) return;
+
+            var body = new JsonObject
+            {
+                ["exportContext"] = new JsonObject
+                {
+                    ["fileType"] = "SQL",
+                    ["uri"] = uri,
+                    ["databases"] = new JsonArray(db.Value.Name),
+                },
+            };
+            var (code, op) = await SendAsync(HttpMethod.Post, $"{baseUrl}/instances/{Uri.EscapeDataString(instance)}/export", body, ct);
+            if (code == HttpStatusCode.Conflict)
+            {
+                // 另一個匯出（可能是上一次請求留下的）還在跑：等一下再回頭查
+                if (DateTimeOffset.UtcNow > deadline) throw new TimeoutException("Cloud SQL 匯出逾時（等待進行中的匯出）");
+                await Task.Delay(poll, ct);
+                continue;
+            }
+
+            if ((int)code is < 200 or >= 300) throw new HttpRequestException($"POST export → {(int)code}: {op.ToJsonString()}");
+            opName = op["name"]?.GetValue<string>() ?? throw new InvalidOperationException("匯出作業沒有回傳 operation 名稱");
+        }
+
         while (true)
         {
-            var status = await SendJsonAsync(HttpMethod.Get,
-                $"https://sqladmin.googleapis.com/v1/projects/{Uri.EscapeDataString(project)}/operations/{Uri.EscapeDataString(opName)}", null, ct);
+            var status = await SendJsonAsync(HttpMethod.Get, $"{baseUrl}/operations/{Uri.EscapeDataString(opName!)}", null, ct);
             if (status["status"]?.GetValue<string>() == "DONE")
             {
                 if (status["error"] is { } err) throw new InvalidOperationException("Cloud SQL 匯出失敗：" + err.ToJsonString());
@@ -51,8 +84,17 @@ public class CloudSqlBackupClient(HttpClient http, GcpMetadataToken token, IOpti
             }
 
             if (DateTimeOffset.UtcNow > deadline) throw new TimeoutException("Cloud SQL 匯出逾時");
-            await Task.Delay(TimeSpan.FromSeconds(3), ct);
+            await Task.Delay(poll, ct);
         }
+    }
+
+    /// <summary>[新增] 找這個執行個體最近一個寫到同一檔名的 EXPORT 作業（API 依時間新到舊排序）</summary>
+    private async Task<JsonObject?> FindExportAsync(string baseUrl, string instance, string uri, CancellationToken ct)
+    {
+        var list = await SendJsonAsync(HttpMethod.Get, $"{baseUrl}/operations?instance={Uri.EscapeDataString(instance)}&maxResults=20", null, ct);
+        return (list["items"] as JsonArray ?? []).OfType<JsonObject>()
+            .FirstOrDefault(o => o["operationType"]?.GetValue<string>() == "EXPORT"
+                                 && o["exportContext"]?["uri"]?.GetValue<string>() == uri);
     }
 
     public async Task<long?> GetObjectSizeAsync(string objectName, CancellationToken ct = default)
@@ -101,11 +143,27 @@ public class CloudSqlBackupClient(HttpClient http, GcpMetadataToken token, IOpti
 
     private async Task<JsonObject> SendJsonAsync(HttpMethod method, string url, JsonObject? body, CancellationToken ct)
     {
+        var (code, json) = await SendAsync(method, url, body, ct);
+        if ((int)code is < 200 or >= 300) throw new HttpRequestException($"{method} {url} → {(int)code}: {json.ToJsonString()}");
+        return json;
+    }
+
+    private async Task<(HttpStatusCode Code, JsonObject Json)> SendAsync(HttpMethod method, string url, JsonObject? body, CancellationToken ct)
+    {
         using var req = await AuthedAsync(method, url, ct);
         if (body is not null) req.Content = JsonContent.Create(body);
         using var res = await http.SendAsync(req, ct);
         var text = await res.Content.ReadAsStringAsync(ct);
-        if (!res.IsSuccessStatusCode) throw new HttpRequestException($"{method} {url} → {(int)res.StatusCode}: {text}");
-        return JsonNode.Parse(text) as JsonObject ?? [];
+        JsonObject json;
+        try
+        {
+            json = (string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text)) as JsonObject ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            json = new JsonObject { ["raw"] = text };
+        }
+
+        return (res.StatusCode, json);
     }
 }

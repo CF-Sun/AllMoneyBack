@@ -243,6 +243,12 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("run_key");
 
+                    b.Property<short>("Attempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)1)
+                        .HasColumnName("attempts");
+
                     b.Property<DateTimeOffset?>("FinishedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("finished_at");
@@ -283,6 +289,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.Property<int?>("CategoryId")
                         .HasColumnType("integer")
                         .HasColumnName("category_id");
+
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("client_request_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -335,11 +345,17 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("OwnerUserId");
+                    b.HasIndex("OwnerUserId")
+                        .HasDatabaseName("IX_ledger_record_owner_user_id");
 
                     b.HasIndex("CategoryId", "TxnType");
 
                     b.HasIndex("MethodId", "TxnType");
+
+                    b.HasIndex("OwnerUserId", "ClientRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_record_owner_client_req")
+                        .HasFilter("client_request_id IS NOT NULL");
 
                     b.ToTable("ledger_record", (string)null);
                 });
