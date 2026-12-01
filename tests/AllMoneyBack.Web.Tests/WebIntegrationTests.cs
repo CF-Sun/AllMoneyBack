@@ -219,7 +219,7 @@ public partial class WebIntegrationTests
         var otherToken = await CsrfAsync(other);
         var id = rec["id"]!.GetValue<string>();
         var put = await SendJsonAsync(other, HttpMethod.Put, $"/api/records/{id}",
-            new { date = "2026-12-01", amount = 1, type = "expense", methodId = 1 }, otherToken);
+            new { date = "2026-12-01", amount = 1, type = "expense", methodId = 1, version = "1" }, otherToken); // v1.1：version 必填（BUG-15）
         var del = await other.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/records/{id}") { Headers = { { "RequestVerificationToken", otherToken } } });
         await Assert.MultipleAsync(async () =>
         {

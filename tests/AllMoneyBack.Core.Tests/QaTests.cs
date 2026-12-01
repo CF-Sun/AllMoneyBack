@@ -343,7 +343,8 @@ public class QaRegressionTests : QaBase
         Assert.Multiple(() =>
         {
             Assert.That(runs, Is.EqualTo(1));
-            Assert.That(outcomes, Is.EquivalentTo(new[] { JobOutcome.Done, JobOutcome.AlreadyRan }));
+            // v1.1（SA 15.2）：執行中且未超過 12 分鐘回 Running（HTTP 409），讓 Scheduler 重試
+            Assert.That(outcomes, Is.EquivalentTo(new[] { JobOutcome.Done, JobOutcome.Running }));
         });
     }
 
@@ -364,10 +365,10 @@ public class QaRegressionTests : QaBase
 }
 
 /// <summary>
-/// QA 發現的缺陷重現測試。這些測試描述「正確行為」，目前會失敗；Dev 修復後應轉為通過。
-/// 標記 Explicit，一般 dotnet test 不會執行；用 <c>--filter "TestCategory=KnownDefect"</c> 重現。
+/// QA 發現的缺陷重現測試，描述「正確行為」。依 SA v1.1 第 16 節修正後已全部通過，移除 Explicit 併入一般測試；
+/// 仍保留 KnownDefect 分類，可用 <c>--filter "TestCategory=KnownDefect"</c> 單獨回歸。
 /// </summary>
-[Category("KnownDefect"), Explicit("已知缺陷重現測試，修復後移除 Explicit；用 --filter TestCategory=KnownDefect 執行")]
+[Category("KnownDefect")]
 public class QaKnownDefectTests : QaBase
 {
     /// <summary>BUG-01：update_record 同時帶金額與超長備註 → 工具回錯誤，但金額／日期已在 ChangeTracker 被改，之後 ChatHistory.AppendAsync 的 SaveChanges 會把它寫進資料庫</summary>
