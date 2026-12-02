@@ -1,11 +1,22 @@
-# AllMoneyBack GCP 練習版部署教學（從零開始）
+# AllMoneyBack GCP 練習版部署教學（Console 圖形介面版，從零開始）
 
-- 版本：v1.0（2026-12-01）
+- 版本：v2.0（2026-12-02）；v1.0 為指令版（2026-12-01），v2.0 改成在 GCP Console 畫面上點擊操作
 - 對象：第一次使用 GCP 的 CfSun，照著一步一步做
 - 依據：[`docs/sa/AllMoneyBack-改版SA規格書.md`](../sa/AllMoneyBack-改版SA規格書.md) 第 3、7、9.4、14 節；[`docs/dev/README.md`](../dev/README.md)（環境變數）；CfSun 提供的「練習版」規格表
 - 區域：`asia-east1`（台灣彰化）；網域：`allmoneyback.howhan.com.tw`
 
-> 本文件只提供步驟與指令，不會代你建立任何雲端資源。所有 `<…>` 請換成你自己的值；**密碼、金鑰一律不要貼到 repo、聊天或截圖裡**。
+> 本文件只提供步驟，不會代你建立任何雲端資源。所有 `<…>` 請換成你自己的值；**密碼、金鑰一律不要貼到 repo、聊天或截圖裡**。
+
+### 本文的讀法
+
+- 操作都在 <https://console.cloud.google.com>（以下簡稱 Console）的畫面上點選、填寫。選單名稱以「**繁中名稱**（English）」並列；若你的 Console 語言是英文，就照括號內的英文找。Console 介面偶爾會調整字眼，找不到時請用最上方的**搜尋列**輸入服務名稱（例如「Cloud SQL」）直接跳過去。
+- 選單路徑寫成「**導覽選單 ☰ → 〔服務〕 → 〔頁面〕**」。導覽選單是左上角的三條橫線 ☰。
+- **只有兩件事無法用畫面完成，才會用到 Cloud Shell 指令**：
+  1. 建置容器映像（第 9 節）
+  2. 舊資料搬遷時核對檔案雜湊值（第 17.1 節）
+  
+  另有一個選用的壓力測試指令（第 13 節）。Cloud Shell 怎麼開、怎麼貼指令，見 2.3。
+- 每一節最後的「**驗證**」請務必做完再進下一節。
 
 ---
 
@@ -73,9 +84,24 @@ flowchart LR
 | 階段 | 時間 |
 |---|---|
 | 第 1～3 節（帳戶、專案、API） | 30 分鐘 |
-| 第 4～10 節（網路、資料庫、部署） | 1.5～2 小時（Cloud SQL 建立就要 10～15 分鐘） |
+| 第 4～10 節（網路、資料庫、部署） | 2～2.5 小時（Cloud SQL 建立就要 10～15 分鐘；畫面操作比指令多花一些時間） |
 | 第 11～13 節（ALB、DNS、憑證） | 1 小時 + 等憑證（15 分鐘～數小時） |
 | 第 14～17 節（LINE、排程、監控、搬遷） | 1～1.5 小時 |
+
+### 0.5 本文用到的名稱一覽（請照填，後面章節會互相引用）
+
+| 名稱 | 用途 |
+|---|---|
+| `<專案 ID>` | 例如 `allmoneyback-practice`（第 2 節決定） |
+| `amb-vpc`／`amb-subnet` | VPC 網路／子網路（`10.10.0.0/24`） |
+| `amb-pg`／`allmoneyback`／`amb_app` | Cloud SQL 執行個體／資料庫／應用程式帳號 |
+| `<專案 ID>-backups` | 備份 bucket（以下簡稱 `<BUCKET>`） |
+| `amb-keyring`／`amb-backup-key` | KMS 金鑰環／金鑰 |
+| `amb-run`／`amb-scheduler` | 兩個服務帳號 |
+| `amb` | Artifact Registry 映像庫 |
+| `allmoneyback` | Cloud Run 服務 |
+| `amb-lb`／`amb-backend`／`amb-neg`／`amb-cert`／`amb-ipv4`／`amb-ipv6` | 負載平衡器相關元件 |
+| `amb-armor` | Cloud Armor 政策 |
 
 ---
 
@@ -92,15 +118,16 @@ flowchart LR
 2. 點上方「免費試用」／「Start free」，填寫信用卡（只做身分驗證，試用期間不會自動扣款）。
 3. 完成後會得到一個**帳單帳戶**（Billing account），名稱通常是「我的帳單帳戶」。
 
-**驗證**：左上選單 → 「帳單」，看得到帳單帳戶與「免費試用額度 US$300」。
+**驗證**：**☰ → 帳單（Billing）**，看得到帳單帳戶與「免費試用額度 US$300」。
 
 > 試用金用完或 90 天到期時，資源會暫停而非直接扣款；之後要繼續用需手動「升級為付費帳戶」。
 
 ### 1.3 預算警示（一定要做）
 
-1. 「帳單」→「預算與快訊」→「建立預算」。
-2. 名稱 `amb-monthly`，範圍選「所有專案」，金額 **NT$1,500**（或 US$50）。
-3. 門檻：50%、90%、100%（實際）以及 100%（預測），勾選「以電子郵件通知帳單管理員」。
+1. **☰ → 帳單（Billing）→ 預算與快訊（Budgets & alerts）→ 建立預算（Create budget）**。
+2. 「範圍」步驟：名稱填 `amb-monthly`，時間範圍「每月」，專案選「所有專案」，按「下一步」。
+3. 「金額」步驟：預算類型「指定金額」，目標金額填 **1500**（幣別選 TWD；若只有美元就填 **50**），按「下一步」。
+4. 「動作」步驟：門檻設為 50%、90%、100%（實際），再按「新增門檻」加一條 100%（**預測**）；通知勾選「以電子郵件通知帳單管理員和使用者」，按「完成」。
 
 **驗證**：預算清單出現 `amb-monthly`。
 
@@ -114,88 +141,89 @@ flowchart LR
 
 專案 ID 規則：6～30 個字元、小寫英文開頭、只能用小寫英數字與 `-`、全球唯一、**建立後不能改**。建議：`allmoneyback-practice`；被用走就加尾碼，例如 `allmoneyback-practice-1201`。
 
-### 2.2 開啟 Cloud Shell
+### 2.2 建立專案並綁定帳單
 
-在 Console 右上角點「>_」（啟用 Cloud Shell），或開 <https://shell.cloud.google.com>。以下所有指令都在 Cloud Shell 執行，它已內建 `gcloud`、`git`、`docker`。
+1. Console 最上方專案選擇器（顯示目前專案名稱的下拉）→ 右上「**新增專案（New project）**」。
+2. 專案名稱填 `AllMoneyBack 練習`；點名稱下方「編輯」，把**專案 ID** 改成 2.1 決定的值；「位置」維持「無機構」；按「建立」。
+3. 等右上角通知出現「建立專案完成」，再用專案選擇器**切換到這個新專案**（之後每一節請確認畫面上方顯示的是它）。
+4. 綁定帳單：**☰ → 帳單（Billing）**，若出現「這個專案沒有帳單帳戶」，按「連結帳單帳戶」選你的帳單帳戶。
 
-### 2.3 建立專案並綁定帳單
+**驗證**：**☰ → 帳單 → 帳戶管理（Account management）**，「這個帳單帳戶底下的專案」清單看得到新專案。
 
-```bash
-export PROJECT_ID=<你的專案 ID>
-gcloud projects create $PROJECT_ID --name="AllMoneyBack 練習"
-gcloud billing accounts list                        # 記下 ACCOUNT_ID，格式像 01A2B3-C4D5E6-F7G8H9
-gcloud billing projects link $PROJECT_ID --billing-account=<ACCOUNT_ID>
-gcloud config set project $PROJECT_ID
-```
+### 2.3 Cloud Shell：怎麼開、怎麼貼
 
-**驗證**：`gcloud billing projects describe $PROJECT_ID` 顯示 `billingEnabled: true`。
+只有第 9、17.1 節（與選用的第 13 節壓力測試）會用到。屆時再回來看這一節即可。
 
-### 2.4 共用變數存成檔案（Cloud Shell 斷線後還能用）
+- **開啟**：Console 右上角點「**>_**」（啟用 Cloud Shell／Activate Cloud Shell）；第一次會跳出「授權 Cloud Shell」，按「授權」。畫面下方會展開一個終端機，已內建 `gcloud`、`git`、`docker`。也可以開 <https://shell.cloud.google.com> 用全螢幕。
+- **確認在正確專案**：終端機提示字元會顯示 `(<專案 ID>)`。若顯示的不是，執行：
 
-Cloud Shell 閒置一段時間會重開，環境變數會消失。把變數寫進檔案，每次開新視窗執行 `source ~/amb-env.sh` 即可。
+  ```bash
+  gcloud config set project <專案 ID>
+  ```
 
-```bash
-cat > ~/amb-env.sh <<'EOF'
-export PROJECT_ID=<你的專案 ID>
-export REGION=asia-east1
-export DOMAIN=allmoneyback.howhan.com.tw
-export SQL_INSTANCE=amb-pg
-export BUCKET=${PROJECT_ID}-backups
-export NETWORK=amb-vpc
-export SUBNET=amb-subnet
-export AR_REPO=$REGION-docker.pkg.dev/$PROJECT_ID/amb
-export RUN_SA=amb-run@$PROJECT_ID.iam.gserviceaccount.com
-export SCHED_SA=amb-scheduler@$PROJECT_ID.iam.gserviceaccount.com
-gcloud config set project $PROJECT_ID >/dev/null
-EOF
-nano ~/amb-env.sh                                   # 把第一行的 <你的專案 ID> 改掉，Ctrl+O 存檔、Ctrl+X 離開
-echo 'source ~/amb-env.sh' >> ~/.bashrc
-source ~/amb-env.sh
-```
-
-**驗證**：`echo $PROJECT_ID $RUN_SA` 印出正確值。
-
-### 2.5 取得程式碼
-
-```bash
-cd ~ && git clone https://github.com/CF-Sun/AllMoneyBack.git && cd AllMoneyBack
-git log --oneline -1                                # 應為 main 最新一筆
-```
+- **貼指令**：先把文件裡的指令區塊複製起來，在終端機視窗內按 **Ctrl+Shift+V**（Mac 為 **⌘+V**）貼上，按 Enter 執行。第一次貼上若跳出「授權 gcloud 使用你的憑證」，按「授權」。
+- **斷線**：Cloud Shell 閒置一段時間會重開，已建立的雲端資源不受影響，但**終端機內的變數會消失**，所以文件裡的指令都直接帶完整值，不依賴變數。
+- **上傳檔案**：終端機右上「⋮」→「上傳」。
+- **取得程式碼**（第 9 節會用）在該節說明。
 
 ---
 
 ## 3. 啟用需要的 API
 
-```bash
-gcloud services enable \
-  run.googleapis.com sqladmin.googleapis.com secretmanager.googleapis.com \
-  artifactregistry.googleapis.com cloudbuild.googleapis.com cloudscheduler.googleapis.com \
-  compute.googleapis.com servicenetworking.googleapis.com cloudkms.googleapis.com \
-  monitoring.googleapis.com logging.googleapis.com iamcredentials.googleapis.com
-```
+1. **☰ → API 和服務（APIs & Services）→ 程式庫（Library）**。
+2. 在搜尋框依序搜尋下列 API，點進去按「**啟用（Enable）**」。啟用一個後按瀏覽器上一頁回到程式庫繼續下一個：
 
-約需 1～2 分鐘。**驗證**：`gcloud services list --enabled | wc -l` 至少 12 行以上，且清單內有 `sqladmin`、`compute`、`servicenetworking`。
+| API 名稱（搜尋用） | 用途 |
+|---|---|
+| Cloud Run Admin API | 部署網站與工作 |
+| Cloud SQL Admin API | 資料庫 |
+| Secret Manager API | 機密 |
+| Artifact Registry API | 映像庫 |
+| Cloud Build API | 建置映像 |
+| Cloud Scheduler API | 排程 |
+| Compute Engine API | VPC、負載平衡器、Cloud Armor |
+| Service Networking API | 私有服務存取（資料庫私有 IP） |
+| Cloud Key Management Service (KMS) API | 加密金鑰 |
+| Cloud Monitoring API | 監控（通常已預設啟用） |
+| Cloud Logging API | 記錄（通常已預設啟用） |
+| IAM Service Account Credentials API | 排程簽 OIDC token |
+
+> 若某個 API 頁面顯示「管理（Manage）」而不是「啟用」，代表已啟用，跳過即可。第一次啟用 Compute Engine API 要 1～2 分鐘。
+
+**驗證**：**☰ → API 和服務 → 已啟用的 API 和服務（Enabled APIs & services）**，清單內有上述 12 項（含 Cloud SQL、Compute Engine、Service Networking）。
 
 ---
 
 ## 4. VPC 網路與私有服務存取（資料庫只用私有 IP 的前提）
 
-```bash
-# 自訂 VPC 與子網路（Direct VPC egress 用，/24 足夠）
-gcloud compute networks create $NETWORK --subnet-mode=custom
-gcloud compute networks subnets create $SUBNET --network=$NETWORK --region=$REGION \
-  --range=10.10.0.0/24 --enable-private-ip-google-access
+### 4.1 建立自訂 VPC 與子網路
 
-# 保留一段位址給 Google 代管服務（Cloud SQL 私有 IP 會從這裡分配）
-gcloud compute addresses create google-managed-services-$NETWORK --global \
-  --purpose=VPC_PEERING --prefix-length=20 --network=$NETWORK
+1. **☰ → VPC 網路（VPC network）→ VPC 網路 → 建立 VPC 網路（Create VPC network）**。
+2. 名稱 `amb-vpc`；「子網路建立模式」選「**自訂（Custom）**」。
+3. 「新增子網路」：
+   - 名稱 `amb-subnet`
+   - 區域 `asia-east1`
+   - IP 堆疊類型：IPv4（單一堆疊）
+   - IPv4 範圍 `10.10.0.0/24`
+   - 私人 Google 存取權（Private Google Access）：**開啟**
+   - 按「完成」
+4. 防火牆規則維持預設（不勾任何允許規則），按「建立」。
 
-# 建立私有服務存取（VPC 對等互連），約 1～3 分鐘
-gcloud services vpc-peerings connect --service=servicenetworking.googleapis.com \
-  --ranges=google-managed-services-$NETWORK --network=$NETWORK
-```
+**驗證**：VPC 網路清單看得到 `amb-vpc`，點進去「子網路」分頁有 `amb-subnet`、`asia-east1`、`10.10.0.0/24`。
 
-**驗證**：`gcloud services vpc-peerings list --network=$NETWORK` 看到 `servicenetworking-googleapis-com`。
+### 4.2 設定私有服務存取（讓 Cloud SQL 取得私有 IP）
+
+1. 在 `amb-vpc` 的詳細資料頁，切到「**私人服務連線（Private service connection）**」分頁。
+2. 先在「**已分配的 IP 範圍（Allocated IP ranges for services）**」子分頁按「分配 IP 範圍（Allocate IP range）」：
+   - 名稱 `google-managed-services-amb-vpc`
+   - IP 範圍：選「自動」，前置字元長度 **20**
+   - 按「分配」
+3. 切到「**私人服務連線（Private connections to services）**」子分頁按「建立連線（Create connection）」：
+   - 已指派的服務：`Google Cloud Platform`（`servicenetworking.googleapis.com`）
+   - 已分配的 IP 範圍：勾選剛建的 `google-managed-services-amb-vpc`
+   - 按「連線」，約 1～3 分鐘。
+
+**驗證**：「私人服務連線」子分頁出現一筆連線，狀態為「有效（Active）」，服務是 `servicenetworking-googleapis-com`。
 
 > VPC、子網路、對等互連本身**不收費**。
 
@@ -205,43 +233,51 @@ gcloud services vpc-peerings connect --service=servicenetworking.googleapis.com 
 
 ### 5.1 建立執行個體（約 10～15 分鐘）
 
-```bash
-gcloud sql instances create $SQL_INSTANCE \
-  --database-version=POSTGRES_16 --edition=ENTERPRISE --tier=db-f1-micro \
-  --region=$REGION --availability-type=ZONAL \
-  --storage-type=SSD --storage-size=10GB --storage-auto-increase \
-  --network=projects/$PROJECT_ID/global/networks/$NETWORK --no-assign-ip \
-  --backup-start-time=19:00 --retained-backups-count=7 \
-  --enable-point-in-time-recovery --retained-transaction-log-days=7 \
-  --deletion-protection
-# 19:00 UTC = 台北 03:00；--no-assign-ip 表示不給公開 IP；--deletion-protection 防止誤刪
-```
+1. **☰ → SQL → 建立執行個體（Create instance）→ 選「PostgreSQL」**。
+2. 在「選擇版本」的設定頁（Console 版本不同，畫面可能是一頁或分成多段）依序填：
 
-> 在 Console 建立時，「版本預設」選 **Sandbox** 就是同樣的等級；用指令比較不會漏選「私有 IP」。
-> `db-f1-micro` 是共用核心、沒有 SLA，只適合練習或個人使用。最大連線數約 25，同時 2 個 Cloud Run 執行個體在個人使用量下足夠；若 log 出現 `too many clients`，改用 `db-g1-small`（SA 第 14 節原訂規格）。
+| 欄位 | 填什麼 |
+|---|---|
+| 執行個體 ID | `amb-pg` |
+| 密碼（postgres 使用者） | 按「產生」，**不必記下來**（本系統不使用 `postgres` 帳號）；若要求必填，產生後直接下一步即可 |
+| 資料庫版本 | **PostgreSQL 16** |
+| Cloud SQL 版本（Edition） | **Enterprise** |
+| 版本預設（Edition preset） | **Sandbox**（會自動帶出共用核心 `db-f1-micro`） |
+| 區域 | `asia-east1`（台灣） |
+| 區域可用性（Zonal availability） | **單一可用區（Single zone）**（不要選高可用） |
+
+3. 展開「**顯示設定選項（Show configuration options）**」，逐項檢查：
+   - **機器設定（Machine configuration）**：Sandbox 對應「共用核心、1 vCPU、0.6 GB」（即 `db-f1-micro`）。
+   - **儲存空間（Storage）**：儲存空間類型 SSD；容量 **10 GB**；勾選「啟用自動增加儲存空間」。
+   - **連線（Connections）**：**取消勾選「公開 IP（Public IP）」**，勾選「**私人 IP（Private IP）**」；網路選 `amb-vpc`。若畫面提示「需要設定私人服務存取」，代表第 4.2 節沒成功，先回去補。「已授權網路」維持空白。
+   - **資料保護（Data protection）**：
+     - 自動備份：開啟；備份時段選在台北凌晨 3 點附近（若畫面用 UTC 顯示，選 **19:00～23:00**）；保留備份數量 **7**
+     - 啟用時間點復原（Point-in-time recovery）：**勾選**；記錄保留天數 **7**
+     - **啟用刪除保護（Enable deletion protection）：勾選**（防止誤刪）
+   - 其餘（維護時段、旗標、查詢洞察）維持預設。
+4. 按「**建立執行個體**」，等狀態由轉圈變成綠色勾勾（約 10～15 分鐘）。
+
+> `db-f1-micro` 是共用核心、沒有 SLA，只適合練習或個人使用。最大連線數約 25，同時 2 個 Cloud Run 執行個體在個人使用量下足夠；若 log 出現 `too many clients`，改用 `db-g1-small`（SA 第 14 節原訂規格；附錄 A 有升級畫面操作）。
 
 ### 5.2 建立資料庫與帳號
 
-```bash
-gcloud sql databases create allmoneyback --instance=$SQL_INSTANCE
+1. 點進 `amb-pg`，左側選單「**資料庫（Databases）→ 建立資料庫（Create database）**」，名稱填 `allmoneyback`，按「建立」。
+2. 左側選單「**使用者（Users）→ 新增使用者帳戶（Add user account）**」：
+   - 驗證方式：**內建驗證（Built-in authentication）**
+   - 使用者名稱 `amb_app`
+   - 密碼：按「**產生（Generate）**」，再按旁邊的「複製」圖示，**先放在剪貼簿，不要貼到別處**
+   - 按「新增」
+3. **立刻**把剛複製的密碼存進 Secret Manager（做法在第 8.1 節，建立密鑰 `db-password`）。做完後把剪貼簿內容覆蓋掉（隨便複製一段別的文字）。
 
-DB_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=')   # 產生強密碼，只存在這個視窗
-gcloud sql users create amb_app --instance=$SQL_INSTANCE --password="$DB_PASSWORD"
-printf '%s' "$DB_PASSWORD" | gcloud secrets create db-password --data-file=-   # 直接存進 Secret Manager（第 8 節）
-unset DB_PASSWORD
-```
-
-> `db-password` 這一步會用到 Secret Manager API，第 3 節已啟用。密碼從頭到尾不需要你看到或記下來。
+> 若剪貼簿被覆蓋、來不及存，可在「使用者」頁面對 `amb_app` 按「⋮ → 變更密碼」重新產生一個。密碼從頭到尾只會在剪貼簿出現，不要貼進任何文件或聊天。
 
 ### 5.3 記下私有 IP
 
-```bash
-export DB_HOST=$(gcloud sql instances describe $SQL_INSTANCE --format='value(ipAddresses[0].ipAddress)')
-echo "export DB_HOST=$DB_HOST" >> ~/amb-env.sh
-echo $DB_HOST                                        # 應為 10.x.x.x 開頭的私有位址
-```
+1. 回到 `amb-pg` 的「**概覽（Overview）**」頁。
+2. 在「連線到這個執行個體（Connect to this instance）」區塊找到「**私人 IP 位址（Private IP address）**」，應為 `10.` 開頭，例如 `10.x.x.x`。**把它記在你的筆記**（第 10 節要填 `Db__Host`）。
+3. 同一頁往下找到「**服務帳戶（Service account）**」，是一組像 `p123456789-abcdef@gcp-sa-cloud-sql.iam.gserviceaccount.com` 的信箱，**一併記下**（第 6.2 節要授權它寫入備份 bucket）。
 
-**驗證**：`gcloud sql instances describe $SQL_INSTANCE --format='value(state,settings.tier,settings.ipConfiguration.ipv4Enabled)'` 顯示 `RUNNABLE  db-f1-micro  False`。
+**驗證**：概覽頁顯示：狀態「可執行（Runnable）」、機器類型 `db-f1-micro`／共用核心、**沒有「公開 IP 位址」**、只有「私人 IP 位址」。
 
 ---
 
@@ -249,44 +285,48 @@ echo $DB_HOST                                        # 應為 10.x.x.x 開頭的
 
 ### 6.1 KMS（1 個金鑰環、1 把金鑰）
 
-```bash
-gcloud kms keyrings create amb-keyring --location=$REGION
-gcloud kms keys create amb-backup-key --keyring=amb-keyring --location=$REGION --purpose=encryption
+1. **☰ → 安全性（Security）→ 金鑰管理（Key Management）→ 建立金鑰環（Create key ring）**。
+2. 金鑰環名稱 `amb-keyring`；金鑰環位置類型選「**區域（Region）**」→ `asia-east1`；按「建立」。
+3. 接著會進入「建立金鑰」頁（若沒有，點進 `amb-keyring` 按「建立金鑰」）：
+   - 名稱 `amb-backup-key`
+   - 保護層級：**軟體（Software）**
+   - 金鑰材料：產生的金鑰
+   - 用途：**對稱加密／解密（Symmetric encrypt/decrypt）**
+   - **輪替週期（Rotation period）：選「手動（Manual）」**（預設會自動每 90 天輪替，練習版不要）
+   - 按「建立」
 
-# 允許 Cloud Storage 服務代理人使用這把金鑰
-GCS_AGENT=$(gcloud storage service-agent --project=$PROJECT_ID)
-gcloud kms keys add-iam-policy-binding amb-backup-key --keyring=amb-keyring --location=$REGION \
-  --member=serviceAccount:$GCS_AGENT --role=roles/cloudkms.cryptoKeyEncrypterDecrypter
-```
+> ⚠️ **金鑰環與金鑰無法刪除**（只能停用版本）；**停用或銷毀金鑰版本後，用它加密的備份就再也讀不出來**。練習期間不要動它。
 
-> ⚠️ **金鑰環與金鑰無法刪除**（只能停用版本）；**停用或銷毀金鑰版本後，用它加密的備份就再也讀不出來**。練習期間不要動它。練習版不設自動輪替，避免版本越來越多。
+**驗證**：`amb-keyring` 底下有 `amb-backup-key`，狀態「已啟用」，輪替顯示「手動」。
 
 ### 6.2 備份 bucket（Standard、版本控管、CMEK、禁止公開）
 
-```bash
-gcloud storage buckets create gs://$BUCKET --location=$REGION --default-storage-class=STANDARD \
-  --uniform-bucket-level-access --public-access-prevention \
-  --default-encryption-key=projects/$PROJECT_ID/locations/$REGION/keyRings/amb-keyring/cryptoKeys/amb-backup-key
-gcloud storage buckets update gs://$BUCKET --versioning
+1. **☰ → Cloud Storage → 值區（Buckets）→ 建立（Create）**。
+2. 依步驟填寫：
+   - **命名**：`<專案 ID>-backups`（需全球唯一）→ 繼續
+   - **資料存放位置**：位置類型「**區域（Region）**」→ `asia-east1` → 繼續
+   - **儲存空間級別**：**Standard** → 繼續
+   - **物件存取控制**：勾選「**強制禁止公開存取（Enforce public access prevention）**」；存取控制選「**統一（Uniform）**」→ 繼續
+   - **保護資料**：
+     - 勾選「**物件版本管理（Object versioning）**」（版本數上限可留空，由下面的生命週期規則清）
+     - **資料加密**：選「**Cloud KMS 金鑰（Cloud KMS key）**」→ 金鑰類型「Cloud KMS」→ 位置 `asia-east1` → 金鑰環 `amb-keyring` → 金鑰 `amb-backup-key`
+     - 若畫面出現「**授予 Cloud Storage 服務代理人使用這把金鑰的權限**」的提示，按「**授予（Grant）**」
+   - 按「建立」，若跳出「公開存取將被禁止」確認視窗，按「確認」。
 
-# 版本控管會留下被刪掉的舊版本；30 天後自動清掉，避免費用累積
-cat > /tmp/lifecycle.json <<'EOF'
-{"rule":[{"action":{"type":"Delete"},"condition":{"isLive":false,"daysSinceNoncurrentTime":30}}]}
-EOF
-gcloud storage buckets update gs://$BUCKET --lifecycle-file=/tmp/lifecycle.json
+> 若沒看到上述「授予」提示、建立時出現 KMS 權限錯誤：**☰ → 安全性 → 金鑰管理 → `amb-keyring` → `amb-backup-key` → 「權限（Permissions）」分頁 → 「授予存取權」**，主體填 `service-<專案編號>@gs-project-accounts.iam.gserviceaccount.com`（專案編號在 Console 首頁「專案資訊」卡片），角色選「**Cloud KMS CryptoKey 加密者／解密者（Cloud KMS CryptoKey Encrypter/Decrypter）**」，儲存後重新建立 bucket。
 
-# 讓 Cloud SQL 能把匯出檔寫進 bucket（SA 第 7 節每日備份）
-SQL_SA=$(gcloud sql instances describe $SQL_INSTANCE --format='value(serviceAccountEmailAddress)')
-gcloud storage buckets add-iam-policy-binding gs://$BUCKET --member=serviceAccount:$SQL_SA --role=roles/storage.objectAdmin
-```
+3. **舊版本 30 天後自動清除**（版本控管會留下被刪掉的舊版本，避免費用累積）：
+   1. 進入 bucket →「**生命週期（Lifecycle）**」分頁 →「**新增規則（Add a rule）**」
+   2. 動作：**刪除物件（Delete object）** → 繼續
+   3. 條件：勾選「**成為非現行版本後的天數（Days since becoming noncurrent）**」填 **30**；勾選「**物件狀態（Object state）**」選「**非現行（Noncurrent）**」→ 繼續
+   4. 按「建立」
+4. **讓 Cloud SQL 能把匯出檔寫進 bucket**（SA 第 7 節每日備份）：
+   1. bucket →「**權限（Permissions）**」分頁 →「**授予存取權（Grant access）**」
+   2. 新增主體：貼上 5.3 記下的 Cloud SQL **服務帳戶**信箱
+   3. 角色：**Storage 物件管理員（Storage Object Admin）**
+   4. 儲存
 
-**驗證**：
-
-```bash
-gcloud storage buckets describe gs://$BUCKET --format='yaml(versioning,default_kms_key,public_access_prevention)'
-```
-
-應顯示版本控管 `enabled: true`、KMS 金鑰路徑、`public_access_prevention: enforced`。
+**驗證**：bucket 的「設定（Configuration）」分頁（或 bucket 清單旁的欄位）顯示：位置 `asia-east1`、儲存空間級別 Standard、**公開存取：不公開（Not public）**、**物件版本管理：啟用**、**加密類型：Cloud KMS 金鑰** 且金鑰路徑為 `amb-backup-key`；「生命週期」分頁有一條 30 天規則；「權限」分頁看得到 Cloud SQL 服務帳戶。
 
 > 附圖的「Cloud Storage + CDN」：bucket 存的是**個人財務資料的備份，絕對不能公開**，所以 CDN 不接在 bucket 上，而是掛在 ALB 的 Cloud Run 後端（第 11 節），只快取網站回應中標示為公開的靜態檔。
 
@@ -299,93 +339,132 @@ gcloud storage buckets describe gs://$BUCKET --format='yaml(versioning,default_k
 | `amb-run` | Cloud Run 網站與搬遷 Job 的執行身分 | 讀機密、匯出 Cloud SQL、讀寫備份 bucket |
 | `amb-scheduler` | Cloud Scheduler 呼叫 `/internal/jobs/*` 時用來簽 OIDC token | 不需要額外角色（程式自行驗證 token 的 audience 與帳號） |
 
-```bash
-gcloud iam service-accounts create amb-run --display-name="AllMoneyBack Cloud Run"
-gcloud iam service-accounts create amb-scheduler --display-name="AllMoneyBack Scheduler"
+### 7.1 建立兩個服務帳號
 
-# 讀取 Secret Manager
-gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$RUN_SA \
-  --role=roles/secretmanager.secretAccessor --condition=None
+**☰ → IAM 與管理（IAM & Admin）→ 服務帳戶（Service accounts）→ 建立服務帳戶（Create service account）**，做兩次：
 
-# 自訂角色：只能讀取與匯出 Cloud SQL（每日備份工作用）
-gcloud iam roles create ambSqlExport --project=$PROJECT_ID --title="AMB Cloud SQL export" \
-  --permissions=cloudsql.instances.get,cloudsql.instances.export
-gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$RUN_SA \
-  --role=projects/$PROJECT_ID/roles/ambSqlExport --condition=None
+| 服務帳戶名稱 | 服務帳戶 ID | 說明 |
+|---|---|---|
+| `AllMoneyBack Cloud Run` | `amb-run` | Cloud Run 執行身分 |
+| `AllMoneyBack Scheduler` | `amb-scheduler` | Cloud Scheduler OIDC |
 
-# 列出與刪除舊備份、搬遷時讀取 ledger.db
-gcloud storage buckets add-iam-policy-binding gs://$BUCKET --member=serviceAccount:$RUN_SA --role=roles/storage.objectAdmin
-```
+兩個都在「授予這個服務帳戶專案的存取權」步驟**直接跳過**（按「繼續」→「完成」），權限在 7.2、7.3 設定。
 
-**驗證**：`gcloud projects get-iam-policy $PROJECT_ID --flatten=bindings --filter="bindings.members:$RUN_SA" --format='value(bindings.role)'` 列出 `secretAccessor` 與 `ambSqlExport`。
+### 7.2 建立自訂角色（只能讀取與匯出 Cloud SQL）
 
-> 與 SA 14.3 的差異：練習版先不建 `amb-deployer`（GitHub Actions 自動部署），用 Cloud Shell 手動部署。熟悉後再依 SA 14.11 補做。
+1. **☰ → IAM 與管理 → 角色（Roles）→ 建立角色（Create role）**。
+2. 標題 `AMB Cloud SQL export`；ID `ambSqlExport`；角色發布階段「正式發布（General Availability）」。
+3. 按「新增權限（Add permissions）」，在「依據屬性或值篩選」輸入下列權限名稱，勾選後按「新增」：
+   - `cloudsql.instances.get`
+   - `cloudsql.instances.export`
+4. 按「建立」。
+
+### 7.3 把角色授權給 `amb-run`
+
+**☰ → IAM 與管理 → IAM → 授予存取權（Grant access）**：
+
+1. 新增主體：`amb-run@<專案 ID>.iam.gserviceaccount.com`
+2. 指派角色（按「新增其他角色」加第二個）：
+   - **Secret Manager 密鑰存取者（Secret Manager Secret Accessor）**
+   - **AMB Cloud SQL export**（自訂角色，在「自訂」分類底下）
+3. 按「儲存」。
+
+再到 **Cloud Storage → 值區 → `<BUCKET>` → 權限 → 授予存取權**：主體 `amb-run@<專案 ID>.iam.gserviceaccount.com`、角色「**Storage 物件管理員**」（列出與刪除舊備份、搬遷時讀取 `ledger.db`）。
+
+**驗證**：**IAM** 頁面，勾選「包含 Google 提供的角色授權」並搜尋 `amb-run`，該列顯示「Secret Manager 密鑰存取者」與「AMB Cloud SQL export」兩個角色。
+
+> 與 SA 14.3 的差異：練習版先不建 `amb-deployer`（GitHub Actions 自動部署），用 Console 與 Cloud Shell 手動部署。熟悉後再依 SA 14.11 補做。
 
 ---
 
 ## 8. Secret Manager（機密）
 
-`db-password` 已在 5.2 建立。其餘 5 個用下面方式**一個一個輸入**（`read -s` 不會顯示在螢幕，也不會留在指令歷史）：
+共 6 個機密。每個都用同一套畫面操作：
 
-```bash
-add_secret() {
-  read -rsp "輸入 $1 的值（不會顯示）： " VAL; echo
-  printf '%s' "$VAL" | gcloud secrets create "$1" --data-file=- ; unset VAL
-}
-add_secret line-login-channel-id        # LINE Developers → LINE Login channel → Basic settings → Channel ID
-add_secret line-login-channel-secret    # 同上 → Channel secret
-add_secret line-bot-channel-secret      # 現有 Bot（Messaging API channel）→ Basic settings → Channel secret（同舊 .env）
-add_secret line-bot-access-token        # 現有 Bot → Messaging API → Channel access token（同舊 .env）
-add_secret anthropic-api-key            # 舊 .env 的 ANTHROPIC_API_KEY
-```
+**☰ → 安全性 → Secret Manager → 建立密鑰（Create secret）**，填「名稱」與「密鑰值（Secret value）」（貼上內容），其餘維持預設，按「建立密鑰」。
+
+> 值是直接貼在畫面上的輸入框，輸入框內容不會被記錄到 Cloud Shell 歷史。貼完不要截圖。
+
+### 8.1 要建的 6 個密鑰
+
+| 密鑰名稱 | 值從哪裡來 |
+|---|---|
+| `db-password` | 5.2 節在 Cloud SQL 產生並複製的 `amb_app` 密碼（**現在就貼**） |
+| `line-login-channel-id` | LINE Developers → LINE Login channel → Basic settings → Channel ID |
+| `line-login-channel-secret` | 同上 → Channel secret |
+| `line-bot-channel-secret` | 現有 Bot（Messaging API channel）→ Basic settings → Channel secret（同舊 `.env`） |
+| `line-bot-access-token` | 現有 Bot → Messaging API → Channel access token（同舊 `.env`） |
+| `anthropic-api-key` | 舊 `.env` 的 `ANTHROPIC_API_KEY` |
 
 > LINE Login channel 必須和現有 Bot **在同一個 Provider** 底下（SA 2.1），否則同一個人的 LINE userId 會不同，Bot 會不認得網站上的帳號。若還沒有 LINE Login channel，先在**同一個 Provider** 新增一個（類型選 LINE Login，App type 勾 Web app）。
 
-要更新某個值時用 `gcloud secrets versions add <名稱> --data-file=-`，Cloud Run 下次部署或重啟會讀到 `latest`。
+### 8.2 更新某個值
 
-**驗證**：`gcloud secrets list` 列出 6 個：`db-password`、`line-login-channel-id`、`line-login-channel-secret`、`line-bot-channel-secret`、`line-bot-access-token`、`anthropic-api-key`。
+Secret Manager → 點進該密鑰 →「**新增版本（New version）**」→ 貼上新值 → 儲存。Cloud Run 下次部署或重啟會讀到 `latest`。
+
+**驗證**：Secret Manager 清單共 6 個：`db-password`、`line-login-channel-id`、`line-login-channel-secret`、`line-bot-channel-secret`、`line-bot-access-token`、`anthropic-api-key`，每個都有 1 個啟用中的版本。
 
 ---
 
 ## 9. 映像庫與建置映像
 
+### 9.1 建立映像庫（畫面操作）
+
+1. **☰ → Artifact Registry → 建立存放區（Create repository）**。
+2. 名稱 `amb`；格式 **Docker**；模式「標準（Standard）」；位置類型「區域」→ `asia-east1`；加密維持「Google 代管的加密金鑰」；按「建立」。
+3. **只保留最近的版本（省錢）**：建立畫面的「清理政策（Cleanup policies）」選「**設定政策（Set policies）**」→ 新增兩條：
+   - 名稱 `keep-5`：政策類型「**保留（Keep）**」→ 保留最近版本 **5**
+   - 名稱 `delete-old`：政策類型「**刪除（Delete）**」→ 標記狀態「任何（Any）」→ 早於 `30d`
+   
+   （建立後也可進入存放區按「編輯存放區」補設。若有「試跑（Dry run）」選項，請**關閉**，政策才會真的生效。）
+
+**驗證**：Artifact Registry 清單看得到 `amb`、`asia-east1`、格式 Docker。
+
+### 9.2 建置網站與搬遷工具映像（Cloud Shell，無法用畫面完成）
+
+Cloud Build 需要原始碼與 Dockerfile，這一步用 Cloud Shell 最單純。Cloud Shell 開法與貼上方式見 2.3。
+
+在 Cloud Shell 依序貼上（把 `<專案 ID>` 換成你的值，**共三個區塊，一次貼一個**）：
+
+**區塊 1：取得程式碼**
+
 ```bash
-gcloud artifacts repositories create amb --repository-format=docker --location=$REGION
+cd ~ && git clone https://github.com/CF-Sun/AllMoneyBack.git && cd AllMoneyBack
+git log --oneline -1
+```
+
+**區塊 2：建置網站映像（約 5～8 分鐘）**
+
+```bash
 cd ~/AllMoneyBack
 TAG=v$(date +%Y%m%d-%H%M)
-echo "export TAG=$TAG" >> ~/amb-env.sh
+echo $TAG                                           # 記下這個標籤，第 10 節要選它
+gcloud builds submit --region=asia-east1 --tag asia-east1-docker.pkg.dev/<專案 ID>/amb/web:$TAG .
+```
 
-# 網站映像（約 5～8 分鐘）
-gcloud builds submit --region=$REGION --tag $AR_REPO/web:$TAG .
+**區塊 3：建置搬遷工具映像（Dockerfile 在 `tools/` 下，用暫存設定檔指定）**
 
-# 搬遷工具映像（Dockerfile 在 tools/ 下，需要 cloudbuild 設定檔指定）
+```bash
+cd ~/AllMoneyBack
 cat > /tmp/cb-migrator.yaml <<EOF
 steps:
 - name: gcr.io/cloud-builders/docker
-  args: ["build","-f","tools/AllMoneyBack.Migrator/Dockerfile","-t","$AR_REPO/migrator:$TAG","."]
-images: ["$AR_REPO/migrator:$TAG"]
+  args: ["build","-f","tools/AllMoneyBack.Migrator/Dockerfile","-t","asia-east1-docker.pkg.dev/<專案 ID>/amb/migrator:$TAG","."]
+images: ["asia-east1-docker.pkg.dev/<專案 ID>/amb/migrator:$TAG"]
 EOF
-gcloud builds submit --region=$REGION --config=/tmp/cb-migrator.yaml .
+gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 ```
 
-**驗證**：`gcloud artifacts docker images list $AR_REPO` 看到 `web` 與 `migrator` 兩個映像。
+> 區塊 3 要接著區塊 2 在**同一個 Cloud Shell 視窗**貼，才讀得到 `$TAG`。若視窗已重開，先執行 `TAG=<區塊 2 印出的標籤>`。
 
-> 若 `builds submit` 出現權限錯誤（新專案的 Cloud Build 預設帳號權限較少），可改在 Cloud Shell 本機建置：
+**驗證（畫面）**：**Artifact Registry → `amb`**，看得到 `web` 與 `migrator` 兩個映像，點進去各有一個 `v2026…` 標籤。也可到 **☰ → Cloud Build → 記錄（History）** 看到兩筆建置為綠色成功。
+
+> 若 `builds submit` 出現權限錯誤（新專案的 Cloud Build 預設帳號權限較少）：到 **IAM** 頁面，勾選「包含 Google 提供的角色授權」，找到 `<專案編號>-compute@developer.gserviceaccount.com`，加上角色「**Cloud Build 服務帳戶（Cloud Build Service Account）**」與「**Artifact Registry 寫入者（Artifact Registry Writer）**」「**Storage 物件管理員**」後重試。或改在 Cloud Shell 本機建置（只有 web）：
 >
 > ```bash
-> gcloud auth configure-docker $REGION-docker.pkg.dev
-> docker build -t $AR_REPO/web:$TAG . && docker push $AR_REPO/web:$TAG
+> gcloud auth configure-docker asia-east1-docker.pkg.dev
+> docker build -t asia-east1-docker.pkg.dev/<專案 ID>/amb/web:$TAG . && docker push asia-east1-docker.pkg.dev/<專案 ID>/amb/web:$TAG
 > ```
-
-**省錢**：映像庫設定只保留最近 5 個版本：
-
-```bash
-cat > /tmp/ar-policy.json <<'EOF'
-[{"name":"keep-5","action":{"type":"Keep"},"mostRecentVersions":{"keepCount":5}},
- {"name":"delete-old","action":{"type":"Delete"},"condition":{"tagState":"ANY","olderThan":"30d"}}]
-EOF
-gcloud artifacts repositories set-cleanup-policies amb --location=$REGION --policy=/tmp/ar-policy.json --no-dry-run
-```
 
 ---
 
@@ -393,92 +472,165 @@ gcloud artifacts repositories set-cleanup-policies amb --location=$REGION --poli
 
 ### 10.1 第一次部署（先開放直連，方便驗證）
 
-```bash
-gcloud run deploy allmoneyback --image=$AR_REPO/web:$TAG --region=$REGION \
-  --service-account=$RUN_SA \
-  --cpu=1 --memory=512Mi --min-instances=0 --max-instances=2 --timeout=600 \
-  --network=$NETWORK --subnet=$SUBNET --vpc-egress=private-ranges-only \
-  --allow-unauthenticated --ingress=all \
-  --set-env-vars=App__BaseUrl=https://$DOMAIN,App__TimeZone=Asia/Taipei,Db__Instance=$PROJECT_ID:$REGION:$SQL_INSTANCE,Db__Host=$DB_HOST,Db__Name=allmoneyback,Db__User=amb_app,Backup__Bucket=$BUCKET,Anthropic__Model=claude-haiku-4-5,Jobs__Audience=https://$DOMAIN,Jobs__ServiceAccountEmail=$SCHED_SA \
-  --set-secrets=Db__Password=db-password:latest,Line__Login__ChannelId=line-login-channel-id:latest,Line__Login__ChannelSecret=line-login-channel-secret:latest,Line__Bot__ChannelSecret=line-bot-channel-secret:latest,Line__Bot__AccessToken=line-bot-access-token:latest,Anthropic__ApiKey=anthropic-api-key:latest
-```
+1. **☰ → Cloud Run → 建立服務（Create service）**。
+2. 選「**從現有容器映像檔部署一個修訂版本（Deploy one revision from an existing container image）**」，按「選取」→ 分頁「Artifact Registry」→ 展開 `amb` → `web` → 選第 9.2 節建好的標籤 → 「選取」。
+3. 基本設定：
+
+| 欄位 | 填什麼 |
+|---|---|
+| 服務名稱 | `allmoneyback` |
+| 區域 | `asia-east1` |
+| 驗證（Authentication） | **允許未經驗證的叫用（Allow unauthenticated invocations）**（排程與 LINE webhook 由程式自己驗證） |
+| 計費 | 「依要求（Request-based）」 |
+| 服務調度規模（Service scaling） | 最少執行個體 **0**；最多執行個體 **2** |
+| 輸入控制（Ingress） | **全部（All）**（驗證完畢後 12.3 再鎖） |
+
+4. 展開「**容器、磁碟區、網路、安全性（Containers, Volumes, Networking, Security）**」，在「**容器**」分頁：
+   - 容器通訊埠 `8080`（預設，維持）
+   - 記憶體 **512 MiB**；CPU **1**
+   - 要求逾時 **600** 秒；每個執行個體並行要求數維持預設 80
+5. 同一頁「**變數與密鑰（Variables & Secrets）**」分頁 →「**環境變數（Environment variables）**」→「新增變數」，**逐一輸入**下列 10 個（名稱與值，區分大小寫，注意是**兩個底線**）：
+
+| 名稱 | 值 |
+|---|---|
+| `App__BaseUrl` | `https://allmoneyback.howhan.com.tw` |
+| `App__TimeZone` | `Asia/Taipei` |
+| `Db__Instance` | `<專案 ID>:asia-east1:amb-pg` |
+| `Db__Host` | 5.3 節記下的**私人 IP**（`10.x.x.x`） |
+| `Db__Name` | `allmoneyback` |
+| `Db__User` | `amb_app` |
+| `Backup__Bucket` | `<BUCKET>`（即 `<專案 ID>-backups`） |
+| `Anthropic__Model` | `claude-haiku-4-5` |
+| `Jobs__Audience` | `https://allmoneyback.howhan.com.tw` |
+| `Jobs__ServiceAccountEmail` | `amb-scheduler@<專案 ID>.iam.gserviceaccount.com` |
+
+   > 另外 6 個變數由下一步以「密鑰」方式提供，不要在這裡重複輸入。
+6. 在「**密鑰（Secrets）**」區塊按「**參照密鑰（Reference a secret）**」，**逐一新增 6 個**（每個：選密鑰 → 「參照方式」選「**公開為環境變數（Exposed as environment variable）**」→ 名稱 → 版本選 `latest` → 完成）：
+
+| 環境變數名稱 | 密鑰 |
+|---|---|
+| `Db__Password` | `db-password` |
+| `Line__Login__ChannelId` | `line-login-channel-id` |
+| `Line__Login__ChannelSecret` | `line-login-channel-secret` |
+| `Line__Bot__ChannelSecret` | `line-bot-channel-secret` |
+| `Line__Bot__AccessToken` | `line-bot-access-token` |
+| `Anthropic__ApiKey` | `anthropic-api-key` |
+
+   > 若首次參照密鑰時畫面提示「需要授予存取權」，按「授予」即可（`amb-run` 已在 7.3 授權，通常不會出現）。
+7. 切到「**安全性（Security）**」分頁：**服務帳戶**選 `amb-run@<專案 ID>.iam.gserviceaccount.com`。
+8. 切到「**網路（Networking）**」分頁（有些版本在「連線」）：
+   - 勾選「**將流量傳送到 VPC（Connect to a VPC for outbound traffic）**」→ 選「**直接將流量傳送到 VPC（Send traffic directly to a VPC）**」
+   - 網路 `amb-vpc`；子網路 `amb-subnet`
+   - 流量路由：選「**只將要求傳送到私人 IP 範圍的 VPC（Route only requests to private IPs to the VPC）**」
+9. 檢查一次後按「**建立**」，等服務出現綠色勾勾（約 1～2 分鐘）。
 
 重點說明：
 
-- `--network/--subnet/--vpc-egress=private-ranges-only`：**Direct VPC egress**，只有連 10.x 私有位址（資料庫）走 VPC；連 LINE、Claude 等外部網站直接出去，不需要 NAT。
-- `Db__Host=$DB_HOST`：用私有 IP 以 TCP 連線（程式 `DbOptions.Host` 有值時優先使用）；`Db__Instance` 仍要設定，因為每日備份要呼叫 Cloud SQL 匯出 API。
+- **Direct VPC egress**（步驟 8）：只有連 10.x 私有位址（資料庫）走 VPC；連 LINE、Claude 等外部網站直接出去，不需要 NAT。
+- `Db__Host`：用私有 IP 以 TCP 連線（程式 `DbOptions.Host` 有值時優先使用）；`Db__Instance` 仍要設定，因為每日備份要呼叫 Cloud SQL 匯出 API。
 - 程式啟動時會自動套用資料庫遷移（`App__MigrateOnStartup` 預設 true）。
 
 **驗證**：
 
-```bash
-RUN_URL=$(gcloud run services describe allmoneyback --region=$REGION --format='value(status.url)')
-curl -s $RUN_URL/healthz                            # 應回 {"status":"ok"}
-```
-
-回 503 或逾時：見附錄 A「連不到資料庫」。
+1. 服務頁面上方會顯示服務網址（`https://allmoneyback-xxxxx-de.a.run.app`），**複製並記下**（12.3 節用來確認直連被擋）。
+2. 在瀏覽器網址列貼上該網址後面加 `/healthz`，應顯示 `{"status":"ok"}`。
+3. 若顯示 503 或逾時：服務頁面 →「**記錄（Logs）**」分頁看錯誤訊息，並見附錄 A「連不到資料庫」。
 
 ### 10.2 之後更新版本
 
-```bash
-cd ~/AllMoneyBack && git pull
-TAG=v$(date +%Y%m%d-%H%M) && sed -i "s/^export TAG=.*/export TAG=$TAG/" ~/amb-env.sh
-gcloud builds submit --region=$REGION --tag $AR_REPO/web:$TAG .
-gcloud run deploy allmoneyback --image=$AR_REPO/web:$TAG --region=$REGION   # 其他設定會沿用
-```
+1. 在 Cloud Shell 重做 9.2 區塊 1（改成 `cd ~/AllMoneyBack && git pull`）與區塊 2（會產生新標籤）。
+2. **Cloud Run → `allmoneyback` →「編輯並部署新修訂版本（Edit & deploy new revision）」**，「容器映像檔 URL」按「選取」換成新標籤，其他設定沿用，按「部署」。
 
-退版：`gcloud run services update-traffic allmoneyback --region=$REGION --to-revisions=<舊 revision 名稱>=100`（`gcloud run revisions list --service=allmoneyback --region=$REGION` 查名稱）。
+**退版**：**Cloud Run → `allmoneyback` →「修訂版本（Revisions）」**分頁 → 勾選舊修訂版本 →「**管理流量（Manage traffic）**」→ 舊版本 100% → 儲存。
 
 ---
 
 ## 11. 外部 ALB + 代管憑證 + IPv4/IPv6 + CDN
 
-```bash
-# 1) 兩個全域固定 IP
-gcloud compute addresses create amb-ipv4 --global --ip-version=IPV4
-gcloud compute addresses create amb-ipv6 --global --ip-version=IPV6
+整個負載平衡器在同一個精靈裡建立。**☰ → 網路服務（Network services）→ 負載平衡（Load balancing）→ 建立負載平衡器（Create load balancer）**。
 
-# 2) 無伺服器 NEG：讓 ALB 把流量導到 Cloud Run
-gcloud compute network-endpoint-groups create amb-neg --region=$REGION \
-  --network-endpoint-type=serverless --cloud-run-service=allmoneyback
+### 11.1 選類型
 
-# 3) 後端服務（開 Cloud CDN，只快取來源標示 public 的回應）
-gcloud compute backend-services create amb-backend --global \
-  --load-balancing-scheme=EXTERNAL_MANAGED --enable-cdn --cache-mode=USE_ORIGIN_HEADERS
-gcloud compute backend-services add-backend amb-backend --global \
-  --network-endpoint-group=amb-neg --network-endpoint-group-region=$REGION
+1. 負載平衡器類型：「**應用程式負載平衡器（HTTP/HTTPS）**」→「開始設定」。
+2. 面向公開或內部：「**面向公開（外部）（Public facing (external)）**」。
+3. 全域或單一區域：「**最佳化全球工作負載（Best for global workloads）**」。
+4. 負載平衡器世代：「**全域外部應用程式負載平衡器（Global external Application Load Balancer）**」，按「設定」。
+5. 名稱填 `amb-lb`。
 
-# 4) URL 對應、Google 代管憑證、HTTPS proxy
-gcloud compute url-maps create amb-urlmap --default-service=amb-backend --global
-gcloud compute ssl-certificates create amb-cert --domains=$DOMAIN --global
-gcloud compute target-https-proxies create amb-https-proxy --url-map=amb-urlmap --ssl-certificates=amb-cert --global
+### 11.2 前端設定（Frontend configuration）：4 條轉送規則
 
-# 5) 443 轉送規則（IPv4、IPv6 各一條）
-for v in ipv4 ipv6; do
-  gcloud compute forwarding-rules create amb-https-$v --global --load-balancing-scheme=EXTERNAL_MANAGED \
-    --address=amb-$v --target-https-proxy=amb-https-proxy --ports=443
-done
+要建立 **2 個 HTTPS 前端（IPv4、IPv6 各一）**，並各自勾選 HTTP 轉址（會自動多出 2 條 80 埠規則）。
 
-# 6) HTTP 80 → HTTPS 301 轉址（同樣 IPv4、IPv6 各一條）
-gcloud compute url-maps import amb-http-redirect --global --quiet --source=/dev/stdin <<'EOF'
-name: amb-http-redirect
-defaultUrlRedirect:
-  httpsRedirect: true
-  redirectResponseCode: MOVED_PERMANENTLY_DEFAULT
-EOF
-gcloud compute target-http-proxies create amb-http-proxy --url-map=amb-http-redirect --global
-for v in ipv4 ipv6; do
-  gcloud compute forwarding-rules create amb-http-$v --global --load-balancing-scheme=EXTERNAL_MANAGED \
-    --address=amb-$v --target-http-proxy=amb-http-proxy --ports=80
-done
+**前端 1（IPv4）**：按「新增前端 IP 與通訊埠」：
 
-# 記下兩個 IP，下一節設定 DNS 要用
-gcloud compute addresses list --global --format='table(name,address)'
-```
+| 欄位 | 填什麼 |
+|---|---|
+| 名稱 | `amb-https-ipv4` |
+| 通訊協定 | **HTTPS (包括 HTTP/2)** |
+| 網路服務層級 | Premium |
+| IP 版本 | IPv4 |
+| IP 位址 | 下拉選「**建立 IP 位址**」→ 名稱 `amb-ipv4` →「保留」 |
+| 通訊埠 | 443 |
+| 憑證 | 下拉選「**建立新憑證**」→ 見下面「建立代管憑證」 |
+| 啟用 HTTP 至 HTTPS 重新導向（Enable HTTP to HTTPS redirect） | **勾選** |
 
-> CDN 使用 `USE_ORIGIN_HEADERS`：只有回應帶 `Cache-Control: public` 才會被快取。登入後的個人頁面不會帶這個標頭，所以**不會被 CDN 快取給別人看**。目前程式的靜態檔也沒有設定 public 快取，CDN 等於先就位、命中率低；之後要加速靜態檔再請 dev 調整。
+**建立代管憑證**（只做一次）：名稱 `amb-cert`；建立模式「**建立 Google 代管憑證**」；網域填 `allmoneyback.howhan.com.tw`；按「建立」。
 
-**驗證**：`gcloud compute forwarding-rules list --global` 有 4 條：`amb-https-ipv4`、`amb-https-ipv6`、`amb-http-ipv4`、`amb-http-ipv6`。
+**前端 2（IPv6）**：再按一次「新增前端 IP 與通訊埠」：
+
+| 欄位 | 填什麼 |
+|---|---|
+| 名稱 | `amb-https-ipv6` |
+| 通訊協定 | HTTPS (包括 HTTP/2) |
+| IP 版本 | **IPv6** |
+| IP 位址 | 「建立 IP 位址」→ 名稱 `amb-ipv6` →「保留」 |
+| 通訊埠 | 443 |
+| 憑證 | 選剛建好的 `amb-cert` |
+| 啟用 HTTP 至 HTTPS 重新導向 | **勾選** |
+
+> 兩個「啟用重新導向」勾選後，系統會自動替 80 埠各建一條規則（名稱會以 `-redirect` 結尾），合計 4 條轉送規則（`amb-https-ipv4`、`amb-https-ipv6` 加兩條 redirect）。
+
+### 11.3 後端設定（Backend configuration）+ CDN
+
+1. 「後端服務與後端值區（Backend services & backend buckets）」下拉 →「**建立後端服務（Create a backend service）**」。
+2. 填：
+
+| 欄位 | 填什麼 |
+|---|---|
+| 名稱 | `amb-backend` |
+| 後端類型 | **無伺服器網路端點群組（Serverless network endpoint group）** |
+| 通訊協定 | HTTPS |
+| 後端 → 新增後端 → 無伺服器網路端點群組 | 下拉選「**建立無伺服器網路端點群組**」 |
+
+3. **建立無伺服器 NEG**（彈出視窗）：
+   - 名稱 `amb-neg`
+   - 區域 `asia-east1`
+   - 無伺服器網路端點群組類型：**Cloud Run**
+   - 選取服務：**`allmoneyback`**
+   - 按「建立」，再按後端的「完成」
+4. 在同一個後端服務畫面：
+   - 勾選「**啟用 Cloud CDN（Enable Cloud CDN）**」
+   - 快取模式：「**根據 Cache-Control 標頭使用來源設定（Use origin settings based on Cache-Control headers）**」（即 `USE_ORIGIN_HEADERS`）
+   - 「安全性」區塊的 Cloud Armor 政策**先留空**（第 13 節再掛）
+5. 按「建立」。
+
+> CDN 使用「依來源標頭」：只有回應帶 `Cache-Control: public` 才會被快取。登入後的個人頁面不會帶這個標頭，所以**不會被 CDN 快取給別人看**。目前程式的靜態檔也沒有設定 public 快取，CDN 等於先就位、命中率低；之後要加速靜態檔再請 dev 調整。
+
+### 11.4 轉送規則（Routing rules）與建立
+
+1. 「主機與路徑規則」維持預設「**簡單的主機與路徑規則（Simple host and path rule）**」，所有流量導向 `amb-backend`。
+2. 往下按「**檢查並完成（Review and finalize）**」，確認摘要：前端 2 個 HTTPS（含轉址）、後端 `amb-backend`。
+3. 按「**建立（Create）**」，約 2～5 分鐘。
+
+### 11.5 記下兩個 IP
+
+**☰ → VPC 網路 → IP 位址（IP addresses）**（或在負載平衡器詳細資料頁的「前端」區看到），找到 `amb-ipv4`、`amb-ipv6` 兩列，**把兩個位址記下**，下一節設定 DNS 要用。
+
+**驗證**：
+
+- **負載平衡** → 點進 `amb-lb`，「前端」區看到 **HTTPS 443 × 2**（IPv4、IPv6）；
+- 切到負載平衡的「**負載平衡元件（Load balancing components view）**」→「**轉送規則（Forwarding rules）**」，應有 **4 條**：HTTPS 的 IPv4／IPv6，以及 HTTP（80）的 IPv4／IPv6 轉址規則；
+- 憑證 `amb-cert` 此時狀態為 `Provisioning`（正常，第 12 節處理）。
 
 ---
 
@@ -490,68 +642,68 @@ gcloud compute addresses list --global --format='table(name,address)'
 
 | 類型 | 主機名稱 | 值 | TTL |
 |---|---|---|---|
-| A | `allmoneyback` | 第 11 節的 `amb-ipv4` | 300 |
-| AAAA | `allmoneyback` | 第 11 節的 `amb-ipv6` | 300 |
+| A | `allmoneyback` | 第 11.5 節的 `amb-ipv4` | 300 |
+| AAAA | `allmoneyback` | 第 11.5 節的 `amb-ipv6` | 300 |
 
 > A 與 AAAA **都要指向這個 ALB**，若其中一個指到別處，代管憑證會一直卡在 `FAILED_NOT_VISIBLE`。如果 `allmoneyback` 原本有 CNAME 紀錄，要先刪掉。
 
-**驗證 DNS**（Cloud Shell）：
-
-```bash
-dig +short $DOMAIN A
-dig +short $DOMAIN AAAA
-```
+**驗證 DNS（畫面）**：用瀏覽器開 <https://toolbox.googleapps.com/apps/dig/>，網域填 `allmoneyback.howhan.com.tw`，記錄類型分別選 `A`、`AAAA` 按「Lookup」，結果要等於 `amb-ipv4`、`amb-ipv6`。
 
 ### 12.2 等代管憑證變成 ACTIVE（15 分鐘～數小時）
 
-```bash
-gcloud compute ssl-certificates describe amb-cert --global --format='value(managed.status,managed.domainStatus)'
-```
+1. **☰ → 網路服務 → 負載平衡 → 點 `amb-lb`**，在「前端」區看憑證欄；或 **負載平衡 → 上方「憑證」分頁** → 點 `amb-cert`。
+2. 「狀態」從 `PROVISIONING` 變 `ACTIVE`，且網域 `allmoneyback.howhan.com.tw` 的狀態也是 `ACTIVE` 即完成。
 
-從 `PROVISIONING` 變 `ACTIVE` 後：
+**驗證**：
 
-```bash
-curl -s https://$DOMAIN/healthz                     # {"status":"ok"}
-curl -sI http://$DOMAIN/ | head -3                  # 301 並轉到 https
-```
+- 瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz`，應看到 `{"status":"ok"}` 且網址列有鎖頭。
+- 瀏覽器開 `http://allmoneyback.howhan.com.tw/`（不是 https），應自動跳到 `https://…`（301 轉址）。
 
 ### 12.3 鎖住 Cloud Run 直連（只允許經過 ALB）
 
-```bash
-gcloud run services update allmoneyback --region=$REGION --ingress=internal-and-cloud-load-balancing
-```
+1. **Cloud Run → `allmoneyback` →「網路（Networking）」分頁**（舊版為「編輯並部署新修訂版本」→「網路」）。
+2. 「輸入控制（Ingress control）」選「**內部與 Cloud Load Balancing（Internal and Cloud Load Balancing）**」，按「儲存」。
 
-**驗證**：`curl -s -o /dev/null -w '%{http_code}\n' $RUN_URL/healthz` 變成 404（直連被擋），而 `https://$DOMAIN/healthz` 仍回 200。這樣 Cloud Armor 才無法被繞過。
+**驗證**：用瀏覽器開 10.1 節記下的 `https://allmoneyback-xxxxx-de.a.run.app/healthz`，**應顯示 404（直連被擋）**；而 `https://allmoneyback.howhan.com.tw/healthz` 仍正常顯示 ok。這樣 Cloud Armor 才無法被繞過。
 
 ---
 
 ## 13. Cloud Armor（1 個政策 + 1 條速率限制）
 
-```bash
-gcloud compute security-policies create amb-armor --description="AllMoneyBack 速率限制"
+1. **☰ → 網路安全性（Network Security）→ Cloud Armor 政策（Cloud Armor policies）→ 建立政策（Create policy）**。
+2. 「設定政策」：
+   - 名稱 `amb-armor`；說明 `AllMoneyBack 速率限制`
+   - 政策類型：**後端安全性政策（Backend security policy）**
+   - 預設規則動作：**允許（Allow）**（預設規則優先順序 2147483647，所以只有超量的 IP 會被擋）
+   - 按「下一步」
+3. 「新增規則」→「新增規則（Add rule）」：
+   - 說明 `每 IP 每分鐘 120 次`
+   - 模式：**基本模式（Basic mode）**；相符條件（來源 IP 範圍）填 `*`
+   - 動作：**節流（Throttle）**
+   - 優先順序 `1000`
+   - 符合時動作（Conform action）：**允許**；超過時動作（Exceed action）：**拒絕（Deny）** 狀態碼 **429**
+   - 要求速率：每 **60** 秒 **120** 次要求
+   - 對下列項目強制執行（Enforce on key）：**IP**
+   - 按「新增」，再按「下一步」
+4. 「將政策套用到目標」：按「新增目標」→ 類型「後端服務」→ 選 `amb-backend`，按「下一步」略過進階設定，按「建立政策」。
 
-# 同一個 IP 每分鐘超過 120 個請求就回 429（LINE webhook 與一般使用都遠低於此）
-gcloud compute security-policies rules create 1000 --security-policy=amb-armor \
-  --src-ip-ranges="*" --action=throttle \
-  --rate-limit-threshold-count=120 --rate-limit-threshold-interval-sec=60 \
-  --conform-action=allow --exceed-action=deny-429 --enforce-on-key=IP
-
-gcloud compute backend-services update amb-backend --global --security-policy=amb-armor
-```
+> 套用政策需要 1～5 分鐘生效。
 
 **驗證**：
 
-```bash
-for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://$DOMAIN/healthz; done | sort | uniq -c
-```
+- Cloud Armor 政策清單 `amb-armor` 的「目標」欄顯示 `amb-backend`；點進去「規則」分頁有兩條（1000 節流、2147483647 允許）。
+- **壓測（畫面版）**：瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz`，按住 **F5**（或 Ctrl+R 反覆）約 1 分鐘，應在中途開始看到 **429** 錯誤頁面；停手等 1 分鐘就恢復。
+- **壓測（選用，Cloud Shell）**：貼上下列指令，應看到大部分 200、最後幾個 429：
 
-應看到大部分 200、最後幾個 429。套用政策需要 1～5 分鐘生效；測完等 1 分鐘就恢復。
-
-> 預設規則（優先順序 2147483647）是「允許」，所以只有超量的 IP 會被擋。
+  ```bash
+  for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://allmoneyback.howhan.com.tw/healthz; done | sort | uniq -c
+  ```
 
 ---
 
 ## 14. LINE Developers 設定
+
+（本節本來就是在 LINE 網站的畫面操作，內容不變。）
 
 | Channel | 欄位 | 值 | 何時改 |
 |---|---|---|---|
@@ -568,57 +720,78 @@ for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://$DOMA
 
 ## 15. Cloud Scheduler（4 個排程）
 
-```bash
-URL=https://$DOMAIN/internal/jobs
-for job in "backup|0 3 * * *" "purge-trash|0 4 * * *" "push-daily|0 22 * * *" "push-monthly|0 9 1 * *"; do
-  name=${job%%|*}; cron=${job#*|}
-  gcloud scheduler jobs create http amb-$name --location=$REGION --schedule="$cron" \
-    --time-zone=Asia/Taipei --http-method=POST --uri=$URL/$name \
-    --oidc-service-account-email=$SCHED_SA --oidc-token-audience=https://$DOMAIN \
-    --attempt-deadline=630s --max-retry-attempts=5 \
-    --min-backoff=60s --max-backoff=600s --max-doublings=4
-done
-```
-
 > 排程經由網域（ALB）呼叫，所以必須在第 12 節憑證 ACTIVE 之後才會成功。程式會驗證 OIDC token 的 audience（`Jobs__Audience`）與簽發帳號（`Jobs__ServiceAccountEmail`），外人無法直接呼叫。
 
-**驗證**：每個工作手動執行一次：
+**☰ → Cloud Scheduler → 建立工作（Create job）**，做 4 次。每次共用下列設定：
 
-```bash
-for n in backup purge-trash push-daily push-monthly; do gcloud scheduler jobs run amb-$n --location=$REGION; done
-sleep 60
-gcloud scheduler jobs list --location=$REGION --format='table(name.basename(),schedule,lastAttemptTime,status.code)'
-gcloud storage ls gs://$BUCKET/backups/                         # 出現當日 allmoneyback_YYYYMMDD.sql.gz
-```
+| 欄位 | 值 |
+|---|---|
+| 區域 | `asia-east1` |
+| 時區 | `Asia/Taipei`（輸入「Taipei」選「台北標準時間」） |
+| 目標類型 | **HTTP** |
+| HTTP 方法 | **POST** |
+| 驗證標頭（Auth header） | **新增 OIDC 權杖（Add OIDC token）** |
+| 服務帳戶 | `amb-scheduler@<專案 ID>.iam.gserviceaccount.com` |
+| 目標對象（Audience） | `https://allmoneyback.howhan.com.tw` |
 
-`status.code` 空白或 0 表示成功。`push-daily`／`push-monthly` 若當天已推播過，程式會因 `job_run` 去重而略過，屬正常。
+**各工作不同的欄位**：
+
+| 名稱 | 頻率（cron） | 網址（URL） |
+|---|---|---|
+| `amb-backup` | `0 3 * * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/backup` |
+| `amb-purge-trash` | `0 4 * * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/purge-trash` |
+| `amb-push-daily` | `0 22 * * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/push-daily` |
+| `amb-push-monthly` | `0 9 1 * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/push-monthly` |
+
+每個工作按「**繼續**」到「**設定選用設定（Configure optional settings）**」區塊，統一設定：
+
+- 嘗試期限（Attempt deadline）：**630s**（輸入 `10m 30s` 或畫面支援的格式）
+- 重試次數上限（Max retry attempts）：**5**
+- 最短退避時間（Min backoff）：**60s**
+- 最長退避時間（Max backoff）：**600s**
+- 最大倍增次數（Max doublings）：**4**
+
+最後按「建立」。
+
+**驗證**：
+
+1. Cloud Scheduler 清單有 4 個工作，狀態皆「已啟用（Enabled）」。
+2. 逐一對每個工作按該列右側「**⋮ → 強制執行（Force run）**」，等 1 分鐘後重新整理，「**上次執行結果（Last run result）**」欄應顯示「**成功（Success）**」（綠色）。
+3. **Cloud Storage → `<BUCKET>` → `backups/`** 資料夾，出現當日 `allmoneyback_YYYYMMDD.sql.gz`。
+
+> 「上次執行結果」若為失敗，點該工作的「記錄」看狀態碼（401／403 見附錄 A）。`push-daily`／`push-monthly` 若當天已推播過，程式會因 `job_run` 去重而略過，屬正常。
 
 ---
 
 ## 16. Logging / Monitoring（預設值 + 1 個 uptime check）
 
-### 16.1 uptime check
+### 16.1 建立 uptime check 與告警（同一個精靈）
 
-```bash
-gcloud monitoring uptime create amb-healthz \
-  --resource-type=uptime-url --resource-labels=host=$DOMAIN,project_id=$PROJECT_ID \
-  --protocol=https --path=/healthz --period=15 --timeout=10 \
-  --regions=asia-pacific,usa-oregon,europe
-```
+1. **☰ → Monitoring（觀測 Observability）→ Uptime checks → 建立 Uptime Check（Create uptime check）**。
+2. 目標：
+
+| 欄位 | 填什麼 |
+|---|---|
+| 通訊協定 | **HTTPS** |
+| 資源類型 | **網址（URL）** |
+| 主機名稱 | `allmoneyback.howhan.com.tw` |
+| 路徑 | `/healthz` |
+| 檢查頻率 | **15 分鐘** |
+| 區域 | 勾選 **3 個**：亞太地區（Asia Pacific）、美國俄勒岡（USA-Oregon）、歐洲（Europe） |
+| 標題 | `amb-healthz` |
+
+3. 按「**下一步**」→「回應驗證」維持預設（回應碼 2xx）→ 按「下一步」。
+4. 「**快訊與通知（Alert & notification）**」：開啟「**建立快訊（Create an alert）**」；通知管道按「**管理通知管道（Manage notification channels）**」→「新增」→ **Email** → 填你的信箱與顯示名稱 → 儲存 → 回到精靈重新整理並勾選這個 Email。
+5. 按「下一步」→「**建立**」。
 
 > 間隔設 15 分鐘、3 個檢查地區，避免一直把縮到 0 的 Cloud Run 叫醒而增加費用。
 
-### 16.2 告警通知（Console 操作較簡單）
+### 16.2 看 log
 
-1. Console →「Monitoring」→「快訊」→「編輯通知管道」→ 新增 Email（你的信箱）。
-2. 「Monitoring」→「Uptime checks」→ 點 `amb-healthz` →「建立快訊政策」→ 通知管道選剛剛的 Email → 儲存。
+- **☰ → Cloud Run → `allmoneyback` →「記錄（Logs）」**分頁。
+- 進階查詢：**☰ → Logging → 記錄檔探索工具（Logs Explorer）**。
 
-### 16.3 看 log
-
-- Console →「Cloud Run」→ `allmoneyback` →「記錄」分頁。
-- 指令：`gcloud run services logs read allmoneyback --region=$REGION --limit=50`
-
-**驗證**：uptime check 頁面顯示各地區皆綠燈（建立後約 15 分鐘）。
+**驗證**：uptime check 頁面顯示各地區皆綠燈（建立後約 15 分鐘）；通知管道清單有你的 Email。
 
 > Logging 免費額度每月 50 GiB，個人使用遠低於此，保持預設即可。程式不會寫入 token、API Key、Cookie（SA 第 8 節）。
 
@@ -626,49 +799,61 @@ gcloud monitoring uptime create amb-healthz \
 
 ## 17. 舊資料搬遷與正式切換
 
-正式切換請照 [SA 9.4 Runbook](../sa/AllMoneyBack-改版SA規格書.md) 的順序。這裡補上練習版的實際指令。
+正式切換請照 [SA 9.4 Runbook](../sa/AllMoneyBack-改版SA規格書.md) 的順序。這裡補上練習版的畫面操作。
 
 > **練習時**：用 `ledger.db` 的**複本**，只跑到 dry-run 即可；舊系統與 Bot Webhook 不要動。
 
 ### 17.1 上傳 ledger.db（含個人財務資料，用完要刪）
 
 1. 從舊主機複製 `prisma/ledger.db`（正式切換時先 `pm2 stop allmoneyback`，並在 Windows 用 `certutil -hashfile ledger.db SHA256` 記下雜湊值）。
-2. Cloud Shell 右上「⋮」→「上傳」→ 選 `ledger.db`，檔案會到 `~/ledger.db`。
-3. 上傳到備份 bucket（有 KMS 加密）：
+2. **Cloud Storage → 值區 → `<BUCKET>` → 物件（Objects）分頁 → 建立資料夾（Create folder）**，名稱 `migration`。
+3. 進入 `migration/` 資料夾 →「**上傳檔案（Upload files）**」→ 選 `ledger.db`。
+4. **核對雜湊值**（Console 只顯示 MD5/CRC32C，不顯示 SHA256，所以這一步用 Cloud Shell，貼一行即可；開法見 2.3）：
 
-```bash
-sha256sum ~/ledger.db                               # 與 Windows 算的雜湊一致
-gcloud storage cp ~/ledger.db gs://$BUCKET/migration/ledger.db && rm ~/ledger.db
-```
+   ```bash
+   gcloud storage cat gs://<BUCKET>/migration/ledger.db | sha256sum
+   ```
+
+   印出的值要與 Windows 算的雜湊一致。
+
+**驗證**：`migration/` 底下看得到 `ledger.db`，大小與原檔一致，且 SHA256 一致。
 
 ### 17.2 建立搬遷 Job 並 dry-run
 
 前置條件：**主管理員已在新網站用 LINE 登入過**（第 14 節驗證），且新資料庫還沒有帳目。
 
-```bash
-gcloud run jobs deploy amb-migrator --image=$AR_REPO/migrator:$TAG --region=$REGION \
-  --service-account=$RUN_SA --network=$NETWORK --subnet=$SUBNET --vpc-egress=private-ranges-only \
-  --memory=512Mi --max-retries=0 --task-timeout=10m \
-  --set-env-vars=Db__Host=$DB_HOST,Db__Name=allmoneyback,Db__User=amb_app \
-  --set-secrets=Db__Password=db-password:latest \
-  --args=--sqlite,gs://$BUCKET/migration/ledger.db,--dry-run
-gcloud run jobs execute amb-migrator --region=$REGION --wait
-```
+1. **Cloud Run → 工作（Jobs）分頁 → 部署容器（Deploy container）**。
+2. 「容器映像檔 URL」按「選取」→ Artifact Registry → `amb` → `migrator` → 第 9.2 節的標籤。
+3. 填寫：
 
-**驗證**：執行結果成功（結束碼 0），log 報告筆數、金額全部相等（目前資料：23 筆、收入 48,700 元）：
+| 欄位 | 填什麼 |
+|---|---|
+| 工作名稱 | `amb-migrator` |
+| 區域 | `asia-east1` |
+| 容器引數（Container arguments） | 三個引數：`--sqlite`、`gs://<BUCKET>/migration/ledger.db`、`--dry-run`（各為獨立一項；若欄位說明寫「以逗號分隔」就用逗號隔開，引數內不含空格） |
+| 工作逾時 | 10 分鐘 |
+| 重試次數上限 | **0** |
 
-```bash
-gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="amb-migrator"' --limit=50 --format='value(textPayload)'
-```
+4. 展開「**容器、變數與密鑰、連線、安全性**」：
+   - 「容器」分頁：記憶體 **512 MiB**
+   - 「變數與密鑰」分頁：環境變數 `Db__Host`（5.3 的私人 IP）、`Db__Name=allmoneyback`、`Db__User=amb_app`；**參照密鑰**：`Db__Password` ← `db-password`（公開為環境變數、`latest`）
+   - 「連線」分頁：勾選「連線至 VPC」→ 「直接將流量傳送到 VPC」→ 網路 `amb-vpc`、子網路 `amb-subnet`、「只將要求傳送到私人 IP 範圍」
+   - 「安全性」分頁：服務帳戶 `amb-run@<專案 ID>.iam.gserviceaccount.com`
+5. 按「建立」（若有「建立後立即執行」選項，**先不要勾**，確認設定後再手動執行）。
+6. 在工作頁按「**執行（Execute）**」。
 
-結束碼：`1` 前置檢查失敗（多半是主管理員還沒登入）、`2` 比對不一致（已 ROLLBACK）、`3` 例外。
+**驗證**：
+
+- 「**執行（Executions）**」分頁最新一筆狀態為綠色「成功」（結束碼 0）。
+- 點該筆執行 →「**記錄（Logs）**」，報告中筆數、金額全部相等（目前資料：23 筆、收入 48,700 元）。
+
+結束碼（在執行詳情的失敗訊息中）：`1` 前置檢查失敗（多半是主管理員還沒登入）、`2` 比對不一致（已 ROLLBACK）、`3` 例外。
 
 ### 17.3 正式執行（切換當天，dry-run 通過後）
 
-```bash
-gcloud run jobs update amb-migrator --region=$REGION --args=--sqlite,gs://$BUCKET/migration/ledger.db
-gcloud run jobs execute amb-migrator --region=$REGION --wait
-```
+1. **Cloud Run → 工作 → `amb-migrator` →「編輯（Edit）」**。
+2. 把「容器引數」的第三項 `--dry-run` **刪掉**，只留 `--sqlite` 與 `gs://<BUCKET>/migration/ledger.db`，按「更新」。
+3. 按「**執行**」，並檢查「執行」分頁狀態為成功。
 
 > **只能執行一次**（新資料庫有帳目後程式會拒絕重跑）。
 
@@ -676,9 +861,7 @@ gcloud run jobs execute amb-migrator --region=$REGION --wait
 
 ### 17.4 搬遷後清理
 
-```bash
-gcloud storage rm gs://$BUCKET/migration/ledger.db   # 版本控管會保留 30 天的舊版本後自動刪除
-```
+**Cloud Storage → `<BUCKET>` → `migration/` → 勾選 `ledger.db` →「刪除（Delete）」**。版本控管會保留 30 天的舊版本後自動刪除；想立即清掉就在「**物件（Objects）**」分頁勾選「**顯示已刪除的資料（Show deleted data）**」→ 勾選舊版本 → 刪除。
 
 ---
 
@@ -686,28 +869,34 @@ gcloud storage rm gs://$BUCKET/migration/ledger.db   # 版本控管會保留 30 
 
 **什麼時候需要**：只有當某個外部服務要求「把你的來源 IP 加入白名單」時才需要。LINE 與 Claude API 都**不需要**。不做可以省約 US$5／月。
 
-```bash
-gcloud compute routers create amb-router --network=$NETWORK --region=$REGION
-gcloud compute addresses create amb-nat-ip --region=$REGION
-gcloud compute routers nats create amb-nat --router=amb-router --region=$REGION \
-  --nat-custom-subnet-ip-ranges=$SUBNET --nat-external-ip-pool=amb-nat-ip
+### 18.1 建立 Cloud NAT
 
-# 讓 Cloud Run 所有對外流量都走 VPC → NAT
-gcloud run services update allmoneyback --region=$REGION --vpc-egress=all-traffic
-gcloud compute addresses describe amb-nat-ip --region=$REGION --format='value(address)'   # 這就是固定對外 IP
-```
+1. **☰ → 網路服務 → Cloud NAT → 開始使用（Get started）／建立 Cloud NAT 閘道**。
+2. 填：
 
-**驗證**（用一個臨時 Job 查自己的對外 IP）：
+| 欄位 | 填什麼 |
+|---|---|
+| 閘道名稱 | `amb-nat` |
+| NAT 類型 | 公開（Public） |
+| 網路 | `amb-vpc` |
+| 區域 | `asia-east1` |
+| Cloud Router | 下拉選「建立新的路由器」→ 名稱 `amb-router` →「建立」 |
 
-```bash
-gcloud run jobs create ipcheck --image=curlimages/curl --region=$REGION \
-  --network=$NETWORK --subnet=$SUBNET --vpc-egress=all-traffic --args=-s,https://ifconfig.me
-gcloud run jobs execute ipcheck --region=$REGION --wait
-gcloud logging read 'resource.labels.job_name="ipcheck"' --limit=5 --format='value(textPayload)'   # 應等於 amb-nat-ip
-gcloud run jobs delete ipcheck --region=$REGION --quiet
-```
+3. 展開「**Cloud NAT 對應（Cloud NAT mapping）**」：來源「**自訂（Custom）**」→ 子網路選 `amb-subnet` 的主要 IPv4 範圍。
+4. 「**NAT IP 位址（NAT IP addresses）**」選「**手動（Manual）**」→ 下拉「建立 IP 位址」→ 名稱 `amb-nat-ip` →「保留」→ 選取它。
+5. 按「建立」，記下 `amb-nat-ip` 的位址（**VPC 網路 → IP 位址** 可查），這就是固定對外 IP。
 
-**取消 NAT**：先 `gcloud run services update allmoneyback --region=$REGION --vpc-egress=private-ranges-only`，再刪 NAT、router、IP（見第 19.3 節）。
+### 18.2 讓 Cloud Run 所有對外流量都走 VPC → NAT
+
+**Cloud Run → `allmoneyback` →「網路」分頁**（或「編輯並部署新修訂版本」→「網路」）：流量路由改選「**將所有流量傳送到 VPC（Route all traffic to the VPC）**」，按「儲存／部署」。
+
+### 驗證（用臨時 Job 查自己的對外 IP）
+
+1. **Cloud Run → 工作 → 部署容器**：容器映像檔 URL `docker.io/curlimages/curl`（若畫面不接受 Docker Hub 映像，請在 Artifact Registry 建立 Docker Hub 遠端存放區後改用它），工作名稱 `ipcheck`，區域 `asia-east1`，容器引數 `-s`、`https://ifconfig.me`；「連線」分頁：直接將流量傳送到 VPC、`amb-vpc`／`amb-subnet`、「將所有流量傳送到 VPC」。建立後按「執行」。
+2. 該次執行的「記錄」中印出的 IP **應等於 `amb-nat-ip`**。
+3. 驗證完刪除 `ipcheck`：工作頁 →「刪除」。
+
+**取消 NAT**：先到 `allmoneyback` 網路設定把流量路由改回「只將要求傳送到私人 IP 範圍的 VPC」並儲存；再到 **Cloud NAT** 刪除 `amb-nat`、**Cloud Router** 刪除 `amb-router`、**VPC 網路 → IP 位址** 釋放 `amb-nat-ip`。
 
 ---
 
@@ -715,37 +904,30 @@ gcloud run jobs delete ipcheck --region=$REGION --quiet
 
 ### 19.1 幾天不練習（保留設定，省大部分費用）
 
-| 動作 | 指令 | 每月約省 |
+| 動作 | 畫面操作 | 每月約省 |
 |---|---|---|
-| 停止資料庫（磁碟與備份仍計費） | `gcloud sql instances patch $SQL_INSTANCE --activation-policy=NEVER` | 約 US$8 |
-| 刪除 4 條轉送規則（IP 保留，DNS 不用改） | `for r in amb-https-ipv4 amb-https-ipv6 amb-http-ipv4 amb-http-ipv6; do gcloud compute forwarding-rules delete $r --global --quiet; done` | 約 US$18 |
-| 暫停排程 | `for n in backup purge-trash push-daily push-monthly; do gcloud scheduler jobs pause amb-$n --location=$REGION; done` | 少量 |
+| 停止資料庫（磁碟與備份仍計費） | **SQL → `amb-pg` → 上方「停止（Stop）」** | 約 US$8 |
+| 刪除 4 條轉送規則（IP 保留，DNS 不用改） | **網路服務 → 負載平衡 → `amb-lb` → 「負載平衡元件」→「轉送規則」**，勾選 4 條（`amb-https-ipv4`、`amb-https-ipv6` 與兩條 redirect）→「刪除」 | 約 US$18 |
+| 暫停排程 | **Cloud Scheduler**，每個工作右側「⋮ → 暫停（Pause）」，共 4 個 | 少量 |
 
 > 未使用中的保留 IP 會按時計費（每個每小時約 0.01 美元），但比轉送規則便宜，而且保留 IP 才不用改 DNS 和重發憑證。Cloud Armor 政策仍會收月費。
 
 ### 19.2 恢復
 
-```bash
-gcloud sql instances patch $SQL_INSTANCE --activation-policy=ALWAYS
-for v in ipv4 ipv6; do
-  gcloud compute forwarding-rules create amb-https-$v --global --load-balancing-scheme=EXTERNAL_MANAGED --address=amb-$v --target-https-proxy=amb-https-proxy --ports=443
-  gcloud compute forwarding-rules create amb-http-$v --global --load-balancing-scheme=EXTERNAL_MANAGED --address=amb-$v --target-http-proxy=amb-http-proxy --ports=80
-done
-for n in backup purge-trash push-daily push-monthly; do gcloud scheduler jobs resume amb-$n --location=$REGION; done
-```
+1. **SQL → `amb-pg` →「啟動（Start）」**。
+2. **網路服務 → 負載平衡 → `amb-lb` →「編輯（Edit）」→「前端設定」**，依 11.2 節重新新增前端：HTTPS 443 的 IPv4（選已保留的 `amb-ipv4`）、IPv6（選 `amb-ipv6`），憑證選 `amb-cert`，並勾選「啟用 HTTP 至 HTTPS 重新導向」，按「更新」。
+3. **Cloud Scheduler**：4 個工作各按「⋮ → 繼續（Resume）」。
 
-**驗證**：`curl -s https://$DOMAIN/healthz` 回 200。
+**驗證**：瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz` 回 ok；轉送規則清單又有 4 條。
 
 ### 19.3 練習結束，全部刪除
 
 最乾淨的方式是**刪除整個專案**（30 天內可在「IAM 與管理 → 管理資源」復原，之後永久刪除，所有資料與備份一併消失）：
 
-```bash
-gcloud sql instances patch $SQL_INSTANCE --no-deletion-protection   # 先解除刪除保護
-gcloud projects delete $PROJECT_ID
-```
+1. **SQL → `amb-pg` →「編輯（Edit）」→「資料保護」**，**取消勾選「刪除保護」**，按「儲存」（要等幾分鐘）。
+2. **☰ → IAM 與管理 → 設定（Settings）→「關閉（Shut down）」**，輸入專案 ID 確認。
 
-> 刪除前若要保留資料，先手動執行一次 `amb-backup` 排程，把 `gs://$BUCKET/backups/` 下載回本機。刪除後記得到 DNS 管理處移除 A／AAAA 紀錄，並把 LINE Login 的 Callback URL 改回或刪除。
+> 刪除前若要保留資料，先手動「強制執行」一次 `amb-backup` 排程，把 `<BUCKET>/backups/` 下載回本機（在 bucket 中勾選物件按「下載」）。刪除後記得到 DNS 管理處移除 A／AAAA 紀錄，並把 LINE Login 的 Callback URL 改回或刪除。
 
 ---
 
@@ -754,11 +936,11 @@ gcloud projects delete $PROJECT_ID
 **基礎建設**
 
 - [ ] 帳單預算警示 `amb-monthly` 已建立（第 1.3 節）
-- [ ] Cloud SQL：`db-f1-micro`、Enterprise、ZONAL、**無公開 IP**、自動備份 7 份、PITR 7 天、刪除保護開啟
-- [ ] Cloud Run：1 vCPU／512 MiB、最少 0／最多 2、Direct VPC egress、ingress 為 `internal-and-cloud-load-balancing`
-- [ ] 直連 Cloud Run 網址回 404；`https://allmoneyback.howhan.com.tw/healthz` 回 200
+- [ ] Cloud SQL：`db-f1-micro`、Enterprise、單一可用區、**無公開 IP**、自動備份 7 份、PITR 7 天、刪除保護開啟
+- [ ] Cloud Run：1 vCPU／512 MiB、最少 0／最多 2、Direct VPC egress、輸入控制為「內部與 Cloud Load Balancing」
+- [ ] 直連 Cloud Run 網址顯示 404；`https://allmoneyback.howhan.com.tw/healthz` 顯示 ok
 - [ ] 代管憑證 `amb-cert` 為 ACTIVE；`http://` 會 301 轉到 `https://`
-- [ ] DNS A、AAAA 都指向 ALB（`dig` 驗證）
+- [ ] DNS A、AAAA 都指向 ALB（Google Admin Toolbox dig 驗證）
 - [ ] Cloud Armor `amb-armor` 已掛在 `amb-backend`，壓測出現 429
 - [ ] 備份 bucket：版本控管開啟、KMS 加密、禁止公開存取、30 天舊版本清除規則
 - [ ] Secret Manager 6 個機密都在；repo、聊天紀錄、截圖中沒有任何密碼或金鑰
@@ -769,7 +951,7 @@ gcloud projects delete $PROJECT_ID
 - [ ] LINE Login Callback URL 已設定，channel 已 Published，與 Bot 同一個 Provider
 - [ ] 主管理員第一個登入成功，`/admin/users` 可進入
 - [ ] 主管理員對 Bot 傳「查這個月」，Bot 認得同一人（SA 9.4 步驟 8；需 Webhook 已切換）
-- [ ] 4 個排程手動執行皆成功；`gs://…-backups/backups/` 出現當日備份檔
+- [ ] 4 個排程「強制執行」皆成功；`<BUCKET>/backups/` 出現當日備份檔
 
 **正式切換（SA 9.4）**
 
@@ -784,18 +966,18 @@ gcloud projects delete $PROJECT_ID
 
 ## 附錄 A：常見問題排除
 
-| 症狀 | 可能原因 | 處理 |
+| 症狀 | 可能原因 | 處理（畫面操作） |
 |---|---|---|
-| `/healthz` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | `gcloud run services describe allmoneyback --region=$REGION --format=yaml \| grep -A3 vpc` 確認 network／subnet；`echo $DB_HOST` 確認為 10.x |
-| log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | 重設：產生新密碼後 `gcloud sql users set-password amb_app --instance=$SQL_INSTANCE --password=…` 並 `gcloud secrets versions add db-password`，再重新部署 |
-| log 出現 `Permission denied on secret` | `amb-run` 缺 `secretAccessor` | 重做第 7 節第一個 binding |
-| 憑證一直 `PROVISIONING` 或 `FAILED_NOT_VISIBLE` | DNS 還沒生效，或 A／AAAA 有一個指錯 | `dig` 確認兩筆都指向 ALB；舊的 CNAME 要刪除；等 DNS TTL 過期 |
-| 網域回 404 或 `no healthy upstream` | NEG 指到的服務名稱不對 | `gcloud compute network-endpoint-groups describe amb-neg --region=$REGION` 確認 `cloudRun.service: allmoneyback` |
-| LINE 登入後 `redirect_uri` 不符 | Callback URL 與 `App__BaseUrl` 不同 | 兩邊都設 `https://allmoneyback.howhan.com.tw/auth/line/callback` |
-| 排程回 401／403 | `Jobs__Audience` 或 `Jobs__ServiceAccountEmail` 與排程設定不同 | 確認排程 `--oidc-token-audience` 等於 `https://$DOMAIN`、帳號是 `amb-scheduler` |
-| 備份工作失敗、主管理員收到 LINE 通知 | Cloud SQL 服務帳號無法寫 bucket，或 `amb-run` 缺匯出權限 | 重做第 6.2 節最後一行與第 7 節自訂角色 |
+| `/healthz` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
+| log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | **SQL → `amb-pg` → 使用者 → `amb_app` →「⋮ → 變更密碼」**產生新密碼並複製；**Secret Manager → `db-password` → 新增版本**貼上；再到 Cloud Run「編輯並部署新修訂版本」重新部署 |
+| log 出現 `Permission denied on secret` | `amb-run` 缺「Secret Manager 密鑰存取者」 | 重做 7.3 節第一個授權；並確認 Cloud Run 的服務帳戶是 `amb-run` |
+| 憑證一直 `PROVISIONING` 或 `FAILED_NOT_VISIBLE` | DNS 還沒生效，或 A／AAAA 有一個指錯 | 用 Google Admin Toolbox dig 確認兩筆都指向 ALB；舊的 CNAME 要刪除；等 DNS TTL 過期 |
+| 網域回 404 或 `no healthy upstream` | NEG 指到的服務名稱不對 | **網路服務 → 負載平衡 → 負載平衡元件 →「網路端點群組」→ `amb-neg`**，確認 Cloud Run 服務是 `allmoneyback` |
+| LINE 登入後 `redirect_uri` 不符 | Callback URL 與 `App__BaseUrl` 不同 | 兩邊都設 `https://allmoneyback.howhan.com.tw/auth/line/callback`（Cloud Run 變數 `App__BaseUrl` 要是 `https://allmoneyback.howhan.com.tw`） |
+| 排程回 401／403 | `Jobs__Audience` 或 `Jobs__ServiceAccountEmail` 與排程設定不同 | 確認排程「目標對象」等於 `https://allmoneyback.howhan.com.tw`、服務帳戶是 `amb-scheduler`，並與 Cloud Run 對應變數逐字一致 |
+| 備份工作失敗、主管理員收到 LINE 通知 | Cloud SQL 服務帳戶無法寫 bucket，或 `amb-run` 缺匯出權限 | 重做 6.2 節最後一個授權與 7.2、7.3 節自訂角色 |
 | Migrator 結束碼 1 | 主管理員還沒登入，或資料庫已有帳目 | 先登入；若是重跑，需由 dev 判斷 |
-| `too many clients already` | `db-f1-micro` 連線數上限 | 升級：`gcloud sql instances patch $SQL_INSTANCE --tier=db-g1-small`（會重啟數分鐘） |
+| `too many clients already` | `db-f1-micro` 連線數上限 | **SQL → `amb-pg` →「編輯」→「機器設定」**改選 `db-g1-small`（共用核心、1.7 GB），儲存（會重啟數分鐘） |
 
 ## 附錄 B：與 SA 第 14 節的差異
 
@@ -806,6 +988,7 @@ gcloud projects delete $PROJECT_ID
 | 網域 | Cloud Run 網域對應 + CNAME | 外部 ALB + 代管憑證 + A／AAAA | 照附圖；可掛 Cloud Armor、CDN、IPv6 |
 | Cloud Run 規格 | 未指定 CPU／記憶體 | 1 vCPU／512 MiB，ingress 只允許 ALB | 照附圖 |
 | 備份 bucket | 一般 bucket | 加版本控管、KMS 加密、禁止公開 | 照附圖 |
-| 排程權限 | 加 `run.invoker` | 不加（服務允許未驗證存取，由程式驗證 OIDC） | `--allow-unauthenticated` 下 `run.invoker` 沒有作用 |
+| 排程權限 | 加 `run.invoker` | 不加（服務允許未驗證存取，由程式驗證 OIDC） | 允許未驗證存取時 `run.invoker` 沒有作用 |
 | 預算警示 | 每月 NT$500 | 每月 NT$1,500 | ALB + Cloud Armor 固定約 US$25／月，NT$500 會一開始就超過 |
 | CI/CD | GitHub Actions + Workload Identity | 先手動部署，熟悉後再做 | 練習版先降低複雜度 |
+| 操作方式 | 指令（gcloud） | **Console 畫面操作**，僅映像建置與雜湊核對用 Cloud Shell | v2.0 依 CfSun 要求改為圖形介面 |
