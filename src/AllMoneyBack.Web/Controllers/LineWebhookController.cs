@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using AllMoneyBack.Core.Chat;
 using AllMoneyBack.Core.Data;
 using AllMoneyBack.Core.Domain;
+using AllMoneyBack.Core.Errors;
 using AllMoneyBack.Core.Line;
 using AllMoneyBack.Core.Services;
 using AllMoneyBack.Infrastructure.Line;
@@ -25,16 +26,28 @@ public class LineWebhookController(
     IAppDb db,
     UserService users,
     ChatService chat,
+    ChatRateLimiter limiter,
     ILogger<LineWebhookController> logger) : ControllerBase
 {
+    /// <summary>[新增] Body 上限 1 MB，超過回 413（驗簽前擋掉，SA 15.5）</summary>
+    public const int MaxBodyBytes = 1024 * 1024;
+
     [HttpPost("/webhooks/line")]
     public async Task<IActionResult> Post(CancellationToken ct)
     {
         if (!lineOptions.Value.Bot.IsConfigured)
             return StatusCode(503, new { code = "LINE_NOT_CONFIGURED", message = "LINE Bot 未設定" });
 
+        if (Request.ContentLength > MaxBodyBytes) return PayloadTooLarge();
         using var ms = new MemoryStream();
-        await Request.Body.CopyToAsync(ms, ct);
+        var buffer = new byte[16 * 1024];
+        int read;
+        while ((read = await Request.Body.ReadAsync(buffer, ct)) > 0)
+        {
+            if (ms.Length + read > MaxBodyBytes) return PayloadTooLarge();
+            ms.Write(buffer, 0, read);
+        }
+
         var body = ms.ToArray();
         if (!LineSignature.Verify(lineOptions.Value.Bot.ChannelSecret, body, Request.Headers["X-Line-Signature"]))
             return Unauthorized(new { code = "INVALID_SIGNATURE", message = "invalid signature" });
@@ -55,8 +68,9 @@ public class LineWebhookController(
             {
                 await HandleEventAsync(ev, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
+                // [調整] BUG-05：HttpClient 逾時（TaskCanceledException）也在這裡吃掉，照樣回 200 給 LINE
                 logger.LogError(ex, "LINE webhook event failed");
             }
         }
@@ -75,11 +89,14 @@ public class LineWebhookController(
             if (inserted == 0) return;
         }
 
+        // [新增] BUG-11／D15：群組、多人聊天室（含 join、memberJoined）一律不回應、不記帳、不露出網址（SA 15.1 #6）
+        var source = ev["source"] as JsonObject;
+        if (source?["type"]?.GetValue<string>() != "user") return;
+
         if (ev["type"]?.GetValue<string>() != "message") return;
         var replyToken = ev["replyToken"]?.GetValue<string>();
         if (string.IsNullOrEmpty(replyToken)) return;
-        var source = ev["source"] as JsonObject;
-        var lineUserId = source?["type"]?.GetValue<string>() == "user" ? source["userId"]?.GetValue<string>() : null;
+        var lineUserId = source["userId"]?.GetValue<string>();
 
         var user = string.IsNullOrEmpty(lineUserId) ? null : await users.FindByLineIdAsync(lineUserId, ct);
         if (user is null)
@@ -110,12 +127,21 @@ public class LineWebhookController(
             return;
         }
 
+        // [新增] 限流：與網站共用每人每分鐘 10 次，超過回提示且不呼叫 Claude（SA 15.3）
+        if (!limiter.TryAcquire(user.Id))
+        {
+            await ReplyTextAsync(replyToken, "訊息太頻繁，請稍後再試", ct);
+            return;
+        }
+
         var text = message!["text"]?.GetValue<string>() ?? "";
         var result = await chat.HandleAsync(user, ChatService.ChannelLine, text, ct);
         var messages = new List<JsonObject> { LineMessages.Text(result.Reply) };
         messages.AddRange(result.AddedRecords.Take(3).Select(r => FlexBuilder.RecordCard("已記帳 ✅", r)));
         await line.ReplyAsync(replyToken, messages, ct);
     }
+
+    private ObjectResult PayloadTooLarge() => StatusCode(413, new { code = ErrorCodes.ValidationFailed, message = "payload too large" });
 
     private Task ReplyTextAsync(string replyToken, string text, CancellationToken ct)
         => line.ReplyAsync(replyToken, [LineMessages.Text(text)], ct);

@@ -1,29 +1,30 @@
 // 報表：範圍（我自己／指定某人／全部人合計）、統計卡片、分類統計、方式圓餅圖、趨勢長條圖、CSV、列印。只能看，不提供任何編輯入口。
 (function () {
   "use strict";
-  const { api, esc, money, fmtDate, toast } = window.AMB;
+  const { api, esc, money, pad, today, toast } = window.AMB;
   const $ = (id) => document.getElementById(id);
   const PIE_COLORS = ["#22c55e", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#64748b", "#ec4899"];
 
+  // [調整] BUG-14：快捷區間以後端回傳的台北日期（AMB.today()）為基準，用 UTC 計算日期，不受瀏覽器時區影響
+  function ymd(y, m, d) {
+    const t = new Date(Date.UTC(y, m - 1, d));
+    return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+  }
+
   function quickRange(key) {
-    const now = new Date();
+    const [y, m, d] = today().split("-").map(Number);
+    const todayStr = ymd(y, m, d);
     switch (key) {
       case "lastMonth":
-        return { from: fmtDate(new Date(now.getFullYear(), now.getMonth() - 1, 1)), to: fmtDate(new Date(now.getFullYear(), now.getMonth(), 0)) };
-      case "7d": {
-        const f = new Date(now);
-        f.setDate(now.getDate() - 6);
-        return { from: fmtDate(f), to: fmtDate(now) };
-      }
-      case "30d": {
-        const f = new Date(now);
-        f.setDate(now.getDate() - 29);
-        return { from: fmtDate(f), to: fmtDate(now) };
-      }
+        return { from: ymd(y, m - 1, 1), to: ymd(y, m, 0) };
+      case "7d":
+        return { from: ymd(y, m, d - 6), to: todayStr };
+      case "30d":
+        return { from: ymd(y, m, d - 29), to: todayStr };
       case "year":
-        return { from: `${now.getFullYear()}-01-01`, to: fmtDate(now) };
+        return { from: `${y}-01-01`, to: todayStr };
       default:
-        return { from: fmtDate(new Date(now.getFullYear(), now.getMonth(), 1)), to: fmtDate(new Date(now.getFullYear(), now.getMonth() + 1, 0)) };
+        return { from: ymd(y, m, 1), to: ymd(y, m + 1, 0) };
     }
   }
 

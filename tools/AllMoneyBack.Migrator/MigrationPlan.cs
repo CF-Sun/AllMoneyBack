@@ -162,7 +162,7 @@ public static partial class MigrationPlanner
     private static PlannedSettings BuildSettings(IReadOnlyDictionary<string, string> s, string currentYearMonth, List<string> errors)
     {
         var budget = 0;
-        if (s.TryGetValue("monthlyBudget", out var b) && !int.TryParse(b, out budget))
+        if (s.TryGetValue("monthlyBudget", out var b) && !int.TryParse(b, NumberStyles.Integer, CultureInfo.InvariantCulture, out budget))
             errors.Add($"settings.monthlyBudget 不是整數：{b}");
         if (budget < 0) budget = 0;
 
@@ -182,7 +182,7 @@ public static partial class MigrationPlanner
         long ms => DateTimeOffset.FromUnixTimeMilliseconds(ms),
         int ms => DateTimeOffset.FromUnixTimeMilliseconds(ms),
         double ms => DateTimeOffset.FromUnixTimeMilliseconds((long)ms),
-        string s when long.TryParse(s, out var ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms),
+        string s when long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms),
         string s when DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t) => t,
         _ => throw new FormatException($"時間格式不合法：{value}"),
     };

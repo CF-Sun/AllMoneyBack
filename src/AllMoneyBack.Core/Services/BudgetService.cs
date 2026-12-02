@@ -43,7 +43,7 @@ public class BudgetService(IAppDb db, ILineMessaging line, AppTime time, ILogger
         var (from, to) = DateRange.Month(today.Year, today.Month);
         var spent = await db.Records
             .Where(r => r.OwnerUserId == userId && r.DeletedAt == null && r.TxnType == TxnType.Expense && r.RecordDate >= from && r.RecordDate <= to)
-            .SumAsync(r => (int?)r.Amount, ct) ?? 0;
+            .SumAsync(r => (long?)r.Amount, ct) ?? 0; // [調整] BUG-07 long
         var budget = setting.MonthlyBudget;
         var pct = spent / (double)budget * 100;
         var ym = time.YearMonth;

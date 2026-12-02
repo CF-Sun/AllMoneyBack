@@ -18,7 +18,20 @@ public sealed class SystemClock : IClock
 /// </summary>
 public sealed class AppTime(IClock clock, string timeZoneId = "Asia/Taipei")
 {
-    private readonly TimeZoneInfo _tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+    private readonly TimeZoneInfo _tz = ResolveZone(timeZoneId);
+
+    /// <summary>[新增] SA 15.7：Asia/Taipei 找不到時（舊版 Windows）改用 Taipei Standard Time</summary>
+    public static TimeZoneInfo ResolveZone(string timeZoneId)
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+        }
+        catch (TimeZoneNotFoundException) when (timeZoneId == "Asia/Taipei")
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Taipei Standard Time");
+        }
+    }
 
     public DateTimeOffset UtcNow => clock.UtcNow;
 

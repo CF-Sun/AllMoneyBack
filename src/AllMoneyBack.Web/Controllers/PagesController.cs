@@ -1,5 +1,7 @@
 using AllMoneyBack.Core.Domain;
 using AllMoneyBack.Web.Infrastructure;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -37,7 +39,13 @@ public class PagesController(CurrentUser current) : Controller
     public async Task<IActionResult> Pending()
     {
         var user = await current.GetAsync();
-        if (user is null) return Redirect("/auth/login");
+        if (user is null)
+        {
+            // [調整] BUG-10：Cookie 有效但使用者列已不存在 → 先登出清 Cookie，避免 /records ↔ /pending ↔ /auth/login 無限轉址
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Redirect("/auth/login");
+        }
+
         if (user.Status == UserStatus.Active) return Redirect("/records");
         var text = user.Status switch
         {

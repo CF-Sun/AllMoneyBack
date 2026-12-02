@@ -39,6 +39,7 @@ public static class ChatTools
             4. 修改或刪除前，若不確定是哪一筆，先用 query_records 找出候選；找到多筆時，列出候選清單（日期、金額、備註）請使用者選擇，不要擅自挑選。
             5. 刪除一律需要二次確認：先以 confirm=false 呼叫 delete_record 取得該筆內容，向使用者確認（是／否）；使用者明確同意後才以 confirm=true 刪除。
             6. 查詢類問題（「這個月花多少？」「7/10有哪些紀錄？」）用 query_records 取得資料後，以簡潔文字回覆統計或列表。查詢只會查到使用者自己的紀錄；要看別人的資料，請使用者到網站的報表頁。
+            6-1. query_records 的 count、total_expense、total_income 是全部符合條件的筆數與合計，回答統計一律用這些值，不要自己加總列出的紀錄。truncated 為 true 時，records 只有前 returned 筆，列表時要說明「只列出前 N 筆」。
             7. 金額一律為整數（元，新台幣）。「收入」如薪水、服務收費、發票中獎等用 type=income。
             7-1. 分類：使用者訊息明顯符合上面某個分類時才帶入 category（要選與收支類型相符的分類），否則不帶。查詢時也支援按分類統計。
             7-2. 工具回傳錯誤（例如方式或分類已停用、與收支類型不符）時，向使用者說明並請他從可用清單中重新選擇。
@@ -48,6 +49,7 @@ public static class ChatTools
             - 繁體中文（台灣用語），精簡友善，適合在 LINE 上閱讀（避免 Markdown 表格，可用「•」列點）。
             - 新增成功後回覆確認，例如：「已記一筆：7/16 午餐 -$120（現金）」。
             - 修改成功後顯示前後對照。
+            - update_record 回傳 adjusted 時（改了收支類型，系統自動調整方式或分類），必須逐項告訴使用者改了什麼，例如「方式由 現金 改為 轉帳」「分類由 泌乳 改為 未分類」。
             - 提到收付工具時一律稱為「方式」。
             - 不要在回覆中出現紀錄 id 這種技術細節。
             """;
@@ -96,7 +98,7 @@ public static class ChatTools
             new JsonObject
             {
                 ["name"] = "update_record",
-                ["description"] = "修改自己既有的帳務紀錄。需要紀錄 id；若不確定 id，先用 query_records 查出候選。回傳修改前後的內容。",
+                ["description"] = "修改自己既有的帳務紀錄。需要紀錄 id；若不確定 id，先用 query_records 查出候選。回傳修改前後的內容；改了類型而未指定方式或分類時，系統會自動調整並在 adjusted 列出 from／to，必須告知使用者。",
                 ["input_schema"] = new JsonObject
                 {
                     ["type"] = "object",
@@ -131,7 +133,7 @@ public static class ChatTools
             new JsonObject
             {
                 ["name"] = "query_records",
-                ["description"] = "查詢自己的帳務紀錄，可依日期範圍、關鍵字（備註）、方式、類型、分類過濾。回傳紀錄清單（含 id）與統計。用於回答查詢、或在修改／刪除前找出目標紀錄。",
+                ["description"] = "查詢自己的帳務紀錄，可依日期範圍、關鍵字（備註）、方式、類型、分類過濾。回傳 count／total_expense／total_income（全部符合條件的筆數與合計）、returned（實際列出筆數，最多 limit）、truncated（是否只列出部分）與紀錄清單（含 id）。用於回答查詢、或在修改／刪除前找出目標紀錄。",
                 ["input_schema"] = new JsonObject
                 {
                     ["type"] = "object",
@@ -143,7 +145,7 @@ public static class ChatTools
                         ["method"] = Str("方式名稱", allMethodNames),
                         ["type"] = TypeEnum("類型"),
                         ["category"] = Str("依分類過濾；「none」= 未分類", allCategoryNames.Append("none")),
-                        ["limit"] = Int("最多回傳筆數，預設 50"),
+                        ["limit"] = Int("最多列出筆數，預設 50；不影響 count 與合計"),
                     },
                 },
             },

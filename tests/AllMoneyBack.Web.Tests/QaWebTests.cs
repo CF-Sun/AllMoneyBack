@@ -128,7 +128,7 @@ public partial class WebIntegrationTests
         var id = await CreateRecordAsync(a, "甲的帳");
         var tokenB = await CsrfAsync(b);
         var tokenAdmin = await CsrfAsync(admin);
-        var body = new { date = "2026-12-10", amount = 1, type = "expense", methodId = await FirstMethodIdAsync(b), categoryId = (int?)null, note = "被竄改" };
+        var body = new { date = "2026-12-10", amount = 1, type = "expense", methodId = await FirstMethodIdAsync(b), categoryId = (int?)null, note = "被竄改", version = "1" }; // v1.1：version 必填（BUG-15）
 
         foreach (var (who, token, label) in new[] { (b, tokenB, "一般使用者"), (admin, tokenAdmin, "主管理員") })
         {
@@ -386,7 +386,7 @@ public partial class WebIntegrationTests
     // ===== 已知缺陷 =====
 
     /// <summary>BUG-10：Cookie 仍有效但使用者列不存在 → /records → /pending → /auth/login → /records 無限轉址（瀏覽器顯示 ERR_TOO_MANY_REDIRECTS）</summary>
-    [Test, Category("KnownDefect"), Explicit("已知缺陷重現測試，修復後移除 Explicit")]
+    [Test, Category("KnownDefect")]
     public async Task BUG10_StaleCookie_UserRowMissing_MustNotRedirectLoop()
     {
         using var c = await LoginAsync("Uqa_stale", "QA 過期");
@@ -409,7 +409,7 @@ public partial class WebIntegrationTests
     }
 
     /// <summary>BUG-11（Minor）：Webhook 在群組／聊天室收到訊息時（source.type != user）會回「請先到網站用 LINE 登入」，Bot 被拉進群組後每則訊息都會洗版</summary>
-    [Test, Category("KnownDefect"), Explicit("已知缺陷重現測試，修復後移除 Explicit")]
+    [Test, Category("KnownDefect")]
     public async Task BUG11_Webhook_GroupMessage_ShouldNotSpamLoginHint()
     {
         using var c = NewClient();

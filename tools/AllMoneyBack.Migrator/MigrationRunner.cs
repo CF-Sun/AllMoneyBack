@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -42,8 +43,9 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
     {
         var sw = Stopwatch.StartNew();
         var now = _clock.GetUtcNow();
-        var taipei = TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Taipei"));
-        var yearMonth = taipei.ToString("yyyy-MM");
+        // [調整] SA 15.7：Windows 上時區先找 Asia/Taipei，找不到用 Taipei Standard Time；格式一律 InvariantCulture
+        var taipei = TimeZoneInfo.ConvertTime(now, TaipeiZone.Resolve());
+        var yearMonth = taipei.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
         MigrationReport Fail(MigrationExit exit, long adminId, IReadOnlyList<string> errors, int sourceRows = 0) =>
             new(dryRun, false, exit, adminId, sourceRows, 0, 0, errors, [], new Dictionary<string, long[]>(), new Dictionary<string, long[]>(),

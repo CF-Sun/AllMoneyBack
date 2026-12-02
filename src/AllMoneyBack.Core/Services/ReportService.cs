@@ -18,24 +18,25 @@ public enum ReportScope
 
 public record ReportQuery(ReportScope Scope, long? UserId, DateOnly From, DateOnly To);
 
-public record MethodStat(int MethodId, string Name, int Amount, int Count);
+// [調整] BUG-07：所有金額彙總與 DTO 改用 long（SA 15.6）
+public record MethodStat(int MethodId, string Name, long Amount, int Count);
 
-public record CategoryStat(int? CategoryId, string Name, int Expense, int Income, int Count);
+public record CategoryStat(int? CategoryId, string Name, long Expense, long Income, int Count);
 
-public record TrendPoint(string Label, int Expense, int Income);
+public record TrendPoint(string Label, long Expense, long Income);
 
-public record PreviousPeriod(string From, string To, int TotalExpense, double? ChangePct);
+public record PreviousPeriod(string From, string To, long TotalExpense, double? ChangePct);
 
 public record ReportDto(
     string Scope,
     long? UserId,
     string From,
     string To,
-    int TotalExpense,
-    int TotalIncome,
-    int Net,
+    long TotalExpense,
+    long TotalIncome,
+    long Net,
     int Count,
-    int DailyAvgExpense,
+    long DailyAvgExpense,
     IReadOnlyList<MethodStat> ByMethod,
     IReadOnlyList<CategoryStat> ByCategory,
     string TrendUnit,
@@ -43,8 +44,13 @@ public record ReportDto(
     PreviousPeriod Previous);
 
 /// <summary>報表與 CSV（US-14、US-15）。統計以 SQL GROUP BY 彙總。</summary>
-public class ReportService(IAppDb db)
+public class ReportService(IAppDb db, AppTime? time = null)
 {
+    private readonly AppTime _time = time ?? new AppTime(new SystemClock());
+
+    /// <summary>[新增] D17：CSV「建立時間」格式（台北時間）</summary>
+    public const string CsvTimeFormat = "yyyy-MM-dd HH:mm:ss";
+
     public const string Uncategorized = "未分類";
     public const int MaxRangeDays = 3660;
 
@@ -91,7 +97,7 @@ public class ReportService(IAppDb db)
         var inRange = scoped.Where(r => r.RecordDate >= q.From && r.RecordDate <= q.To);
 
         var totals = await inRange.GroupBy(r => r.TxnType)
-            .Select(g => new { Type = g.Key, Sum = g.Sum(r => r.Amount), Count = g.Count() })
+            .Select(g => new { Type = g.Key, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
             .ToListAsync(ct);
         var totalExpense = totals.Where(t => t.Type == TxnType.Expense).Sum(t => t.Sum);
         var totalIncome = totals.Where(t => t.Type == TxnType.Income).Sum(t => t.Sum);
@@ -100,7 +106,7 @@ public class ReportService(IAppDb db)
         // 方式占比（支出）：依實際方式動態分組
         var methodAgg = await inRange.Where(r => r.TxnType == TxnType.Expense)
             .GroupBy(r => r.MethodId)
-            .Select(g => new { MethodId = g.Key, Sum = g.Sum(r => r.Amount), Count = g.Count() })
+            .Select(g => new { MethodId = g.Key, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
             .ToListAsync(ct);
         var methods = await db.Methods.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
         var byMethod = methodAgg
@@ -111,7 +117,7 @@ public class ReportService(IAppDb db)
 
         // 分類統計：依分類名稱合併支出與收入（「泌乳」支出、收入各一筆項目，報表合成一列），無資料的啟用中分類仍列出，最後是「未分類」
         var catAgg = await inRange.GroupBy(r => new { r.CategoryId, r.TxnType })
-            .Select(g => new { g.Key.CategoryId, g.Key.TxnType, Sum = g.Sum(r => r.Amount), Count = g.Count() })
+            .Select(g => new { g.Key.CategoryId, g.Key.TxnType, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
             .ToListAsync(ct);
         var categories = await db.Categories.AsNoTracking().ToListAsync(ct);
         var byCategory = BuildCategoryStats(categories,
@@ -123,7 +129,7 @@ public class ReportService(IAppDb db)
         if (trendUnit == "day")
         {
             var dayAgg = await inRange.GroupBy(r => new { r.RecordDate, r.TxnType })
-                .Select(g => new { g.Key.RecordDate, g.Key.TxnType, Sum = g.Sum(r => r.Amount) })
+                .Select(g => new { g.Key.RecordDate, g.Key.TxnType, Sum = g.Sum(r => (long)r.Amount) })
                 .ToListAsync(ct);
             trend = [];
             for (var d = q.From; d <= q.To; d = d.AddDays(1))
@@ -137,7 +143,7 @@ public class ReportService(IAppDb db)
         else
         {
             var monthAgg = await inRange.GroupBy(r => new { r.RecordDate.Year, r.RecordDate.Month, r.TxnType })
-                .Select(g => new { g.Key.Year, g.Key.Month, g.Key.TxnType, Sum = g.Sum(r => r.Amount) })
+                .Select(g => new { g.Key.Year, g.Key.Month, g.Key.TxnType, Sum = g.Sum(r => (long)r.Amount) })
                 .ToListAsync(ct);
             trend = monthAgg.GroupBy(x => (x.Year, x.Month))
                 .OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month)
@@ -150,7 +156,7 @@ public class ReportService(IAppDb db)
         var (prevFrom, prevTo) = DateRange.Previous(q.From, q.To);
         var prevExpense = await scoped
             .Where(r => r.TxnType == TxnType.Expense && r.RecordDate >= prevFrom && r.RecordDate <= prevTo)
-            .SumAsync(r => (int?)r.Amount, ct) ?? 0;
+            .SumAsync(r => (long?)r.Amount, ct) ?? 0;
 
         return new ReportDto(
             ScopeName(q.Scope),
@@ -170,22 +176,22 @@ public class ReportService(IAppDb db)
     }
 
     /// <summary>與上期比較百分比，取到小數一位；上期為 0 回 null（照搬現行）</summary>
-    public static double? ChangePct(int current, int previous)
+    public static double? ChangePct(long current, long previous)
         => previous > 0 ? RoundJs((current - previous) / (double)previous * 1000) / 10.0 : null;
 
     /// <summary>與 JavaScript Math.round 相同（.5 往正無限大進位）</summary>
-    public static int RoundJs(double v) => (int)Math.Floor(v + 0.5);
+    public static long RoundJs(double v) => (long)Math.Floor(v + 0.5);
 
     public static List<CategoryStat> BuildCategoryStats(IReadOnlyList<TxnCategory> categories,
-        IEnumerable<(int? CategoryId, TxnType Type, int Sum, int Count)> agg)
+        IEnumerable<(int? CategoryId, TxnType Type, long Sum, int Count)> agg)
     {
         var byId = categories.ToDictionary(c => c.Id);
-        var rows = new Dictionary<string, (int? FirstId, int Order, int Expense, int Income, int Count)>(StringComparer.OrdinalIgnoreCase);
+        var rows = new Dictionary<string, (int? FirstId, int Order, long Expense, long Income, int Count)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var c in categories.Where(c => c.IsActive).OrderBy(c => c.SortOrder).ThenBy(c => c.Id))
-            if (!rows.ContainsKey(c.Name)) rows[c.Name] = (c.Id, c.SortOrder, 0, 0, 0);
+            if (!rows.ContainsKey(c.Name)) rows[c.Name] = (c.Id, c.SortOrder, 0L, 0L, 0);
 
-        (int Expense, int Income, int Count) none = (0, 0, 0);
+        (long Expense, long Income, int Count) none = (0, 0, 0);
         foreach (var a in agg)
         {
             if (a.CategoryId is null || !byId.TryGetValue(a.CategoryId.Value, out var cat))
@@ -194,7 +200,7 @@ public class ReportService(IAppDb db)
                 continue;
             }
 
-            var cur = rows.TryGetValue(cat.Name, out var r) ? r : (cat.Id, cat.SortOrder, 0, 0, 0);
+            var cur = rows.TryGetValue(cat.Name, out var r) ? r : (cat.Id, cat.SortOrder, 0L, 0L, 0);
             rows[cat.Name] = (cur.FirstId, cur.Order,
                 cur.Expense + (a.Type == TxnType.Expense ? a.Sum : 0),
                 cur.Income + (a.Type == TxnType.Income ? a.Sum : 0),
@@ -247,7 +253,7 @@ public class ReportService(IAppDb db)
                 CsvCell(r.Note),
                 CsvCell(r.Owner?.DisplayName),
                 r.Source,
-                r.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+                _time.ToLocal(r.CreatedAt).ToString(CsvTimeFormat, CultureInfo.InvariantCulture), // [調整] D17：台北時間
             }));
         }
 

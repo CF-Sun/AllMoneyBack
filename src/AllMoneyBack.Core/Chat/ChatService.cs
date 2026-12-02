@@ -16,7 +16,8 @@ public class ChatOptions
 
 /// <summary>
 /// 對話記帳（LINE 與網站共用）。流程照搬現行 service.ts：
-/// 載入最近 10 輪 → 呼叫 Messages API（tools）→ 迴圈執行 tool_use（上限 8 次）→ 存回歷史 → 回覆文字。
+/// 載入最近 10 輪 → 呼叫 Messages API（tools）→ 迴圈執行 tool_use（上限 8 次，第 9 次仍要求工具即中斷）→ 存回歷史 → 回覆文字。
+/// 錯誤處理依 SA 15.3。
 /// </summary>
 public class ChatService(
     IClaudeClient claude,
@@ -54,8 +55,17 @@ public class ChatService(
         {
             var response = await claude.CreateMessageAsync(Request(system, tools, messages), ct);
             var iterations = 0;
-            while (response["stop_reason"]?.GetValue<string>() == "tool_use" && iterations < MaxToolIterations)
+            while (response["stop_reason"]?.GetValue<string>() == "tool_use")
             {
+                if (iterations >= MaxToolIterations)
+                {
+                    // [調整] BUG-02：達上限時不存最後一則 tool_use（沒有對應的 tool_result 會讓下一輪 API 回 400），改存明確提示
+                    var capped = StepLimitReply(added.Count);
+                    newMessages.Add(new StoredMessage("assistant", JsonValue.Create(capped)!, "part"));
+                    await history.AppendAsync(user.Id, channel, newMessages, ct);
+                    return new ChatResult(capped, added);
+                }
+
                 iterations++;
                 var content = response["content"]?.AsArray() ?? [];
                 var results = new JsonArray();
@@ -89,16 +99,13 @@ public class ChatService(
             await history.AppendAsync(user.Id, channel, newMessages, ct);
             return new ChatResult(text, added);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            // [調整] BUG-05：以 ct.IsCancellationRequested 分辨「用戶端斷線」與「HttpClient 逾時」（後者也是 OperationCanceledException）。
+            // 用戶端斷線時不攔截：不回應、不存未成對的訊息。
+            records.DiscardChanges();
             logger.LogError(ex, "Chat failed for user {UserId}", user.Id);
-            var friendly = ex switch
-            {
-                ClaudeApiException { StatusCode: 401 } => "Claude API Key 無效，請檢查 Anthropic:ApiKey 設定。",
-                ClaudeApiException { StatusCode: 429 } => "請求太頻繁，請稍等幾秒再試。",
-                ClaudeApiException { StatusCode: >= 500 } => "AI 服務目前忙碌中，請過一下再傳一次，你的訊息不會被記錄成帳。",
-                _ => "抱歉，系統暫時無法處理，請稍後再試（資料未受影響）。",
-            };
+            var friendly = FailureReply(ex, added.Count);
 
             // 保留使用者訊息與錯誤回覆，維持上下文一致（tool_use 未完成的中間訊息不保存，避免不成對）
             try
@@ -106,13 +113,30 @@ public class ChatService(
                 await history.AppendAsync(user.Id, channel,
                     [newMessages[0], new StoredMessage("assistant", JsonValue.Create(friendly)!, "part")], ct);
             }
-            catch (Exception saveEx)
+            catch (Exception saveEx) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning(saveEx, "Failed to save chat history");
             }
 
             return new ChatResult(friendly, added);
         }
+    }
+
+    /// <summary>[新增] BUG-02：工具步驟達上限時的回覆，附本輪已記筆數</summary>
+    public static string StepLimitReply(int addedCount) => addedCount > 0
+        ? $"步驟太多，先處理到這裡。這次已記 {addedCount} 筆，請到網站確認，其餘的請分開再傳一次。"
+        : "步驟太多，先處理到這裡，這次沒有記帳。請把需求拆小一點再傳一次。";
+
+    /// <summary>
+    /// [調整] BUG-04：Claude 失敗時依本輪已新增筆數回不同訊息（SA 15.3）。
+    /// 已記 N 筆時一律提醒「請勿重送」，避免使用者重送造成重複記帳。
+    /// </summary>
+    public static string FailureReply(Exception ex, int addedCount)
+    {
+        if (addedCount > 0) return $"已記 {addedCount} 筆，但後續回覆失敗，請勿重送。";
+        return ex is ClaudeApiException { StatusCode: 401 }
+            ? "Claude API Key 無效，請檢查 Anthropic:ApiKey 設定。這則訊息沒有記帳。"
+            : "暫時無法處理，這則訊息沒有記帳，請稍後再試。";
     }
 
     private JsonObject Request(string system, JsonArray tools, JsonArray messages) => new()

@@ -37,6 +37,8 @@ public class ChatHistory(IAppDb db)
 
     public async Task AppendAsync(long userId, string channel, IReadOnlyList<StoredMessage> messages, CancellationToken ct = default)
     {
+        // [新增] BUG-01：只寫入對話訊息，先丟掉 ChangeTracker 中其他尚未儲存的異動（例如驗證失敗的紀錄修改）
+        db.ClearTracker();
         var baseTime = DateTimeOffset.UtcNow;
         var i = 0;
         foreach (var m in messages)

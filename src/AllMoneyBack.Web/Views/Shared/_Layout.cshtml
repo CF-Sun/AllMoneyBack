@@ -1,4 +1,5 @@
 @model AppUser
+@inject AllMoneyBack.Core.Time.AppTime Time
 @{
     var pageKey = ViewData["Page"] as string ?? "";
     var tokens = Antiforgery.GetAndStoreTokens(Context);
@@ -23,7 +24,7 @@
     <meta name="csrf-token" content="@tokens.RequestToken" />
     <title>@ViewData["Title"] - AllMoneyBack 記帳</title>
 </head>
-<body class="min-h-screen bg-gray-50 text-gray-900" data-page="@pageKey" data-me="@Model?.Id" data-admin="@(isAdmin ? "1" : "0")">
+<body class="min-h-screen bg-gray-50 text-gray-900" data-page="@pageKey" data-me="@Model?.Id" data-admin="@(isAdmin ? "1" : "0")" data-today="@AllMoneyBack.Core.Time.DateRange.Fmt(Time.Today)">
     <header class="no-print sticky top-0 z-40 border-b border-gray-200 bg-white/90 backdrop-blur">
         <div class="mx-auto flex max-w-5xl items-center gap-1 px-4 py-2">
             <a href="/records" class="mr-3 flex items-center gap-1 text-lg font-bold text-green-600">

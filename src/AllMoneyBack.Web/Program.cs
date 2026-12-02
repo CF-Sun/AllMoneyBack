@@ -35,6 +35,7 @@ builder.Services.Configure<JobsOptions>(config.GetSection("Jobs"));
 builder.Services.AddAllMoneyBack(config);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<CurrentUser>();
+builder.Services.AddSingleton(new ChatRateLimiter(config.GetValue("Chat:RateLimitPerMinute", ChatRateLimiter.DefaultPermitsPerMinute))); // [新增] 限流
 builder.Services.AddScoped<IAuthorizationHandler, ActiveUserHandler>();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails();

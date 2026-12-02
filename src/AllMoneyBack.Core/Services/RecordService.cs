@@ -22,9 +22,16 @@ public record RecordDto(
     string Version,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    DateTimeOffset? DeletedAt);
+    DateTimeOffset? DeletedAt)
+{
+    /// <summary>[新增] 刪除時間的台北日期 yyyy-MM-dd（垃圾桶用，BUG-14）</summary>
+    public string? DeletedDate { get; init; }
+}
 
-public record DailyTotal(string Date, int Expense, int Income);
+public record DailyTotal(string Date, long Expense, long Income); // [調整] 彙總用 long（BUG-07）
+
+/// <summary>[新增] 符合條件的全部筆數與合計（SQL 彙總，不受 Limit 影響，BUG-03）</summary>
+public record RecordSummary(int Count, long TotalExpense, long TotalIncome);
 
 public record RecordListResult(IReadOnlyList<RecordDto> Items, IReadOnlyList<DailyTotal> DailyTotals);
 
@@ -59,6 +66,9 @@ public record RecordCreate
 
     public int? CategoryId { get; init; }
     public string? Note { get; init; }
+
+    /// <summary>[新增] 冪等鍵（POST Idempotency-Key，SA 15.5）；null 表示不檢查</summary>
+    public Guid? ClientRequestId { get; init; }
 }
 
 /// <summary>修改紀錄（部分欄位）。Set* 表示該欄位有提供</summary>
@@ -73,7 +83,7 @@ public record RecordPatch
     public bool SetNote { get; init; }
     public string? Note { get; init; }
 
-    /// <summary>xmin 版本；null 表示不檢查（對話記帳）</summary>
+    /// <summary>xmin 版本；null 表示不檢查（對話記帳由 EF 的 xmin concurrency token 檢查）</summary>
     public uint? Version { get; init; }
 }
 
@@ -106,7 +116,38 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     /// <summary>查詢（所有人；可依人篩選，US-06）</summary>
     public async Task<RecordListResult> QueryAsync(long me, RecordFilter f, CancellationToken ct = default)
     {
-        var q = WithRefs().Where(r => r.DeletedAt == null);
+        var q = Filtered(WithRefs(), f);
+        q = q.OrderByDescending(r => r.RecordDate).ThenByDescending(r => r.CreatedAt);
+        if (f.Limit is { } limit and > 0) q = q.Take(limit);
+
+        var rows = await q.ToListAsync(ct);
+        var items = rows.Select(r => ToDto(r, me)).ToList();
+        var daily = rows.GroupBy(r => r.RecordDate)
+            .OrderByDescending(g => g.Key)
+            .Select(g => new DailyTotal(DateRange.Fmt(g.Key),
+                g.Where(r => r.TxnType == TxnType.Expense).Sum(r => (long)r.Amount),
+                g.Where(r => r.TxnType == TxnType.Income).Sum(r => (long)r.Amount)))
+            .ToList();
+        return new RecordListResult(items, daily);
+    }
+
+    /// <summary>[新增] 符合篩選條件的全部筆數與合計，以 SQL COUNT／SUM 計算，忽略 Limit（BUG-03）</summary>
+    public async Task<RecordSummary> SummarizeAsync(RecordFilter f, CancellationToken ct = default)
+    {
+        var agg = await Filtered(db.Records.AsNoTracking(), f)
+            .GroupBy(r => r.TxnType)
+            .Select(g => new { Type = g.Key, Count = g.Count(), Sum = g.Sum(r => (long)r.Amount) })
+            .ToListAsync(ct);
+        return new RecordSummary(
+            agg.Sum(a => a.Count),
+            agg.Where(a => a.Type == TxnType.Expense).Sum(a => a.Sum),
+            agg.Where(a => a.Type == TxnType.Income).Sum(a => a.Sum));
+    }
+
+    /// <summary>[新增] 共用的篩選條件（不含排序與筆數上限）</summary>
+    private static IQueryable<LedgerRecord> Filtered(IQueryable<LedgerRecord> src, RecordFilter f)
+    {
+        var q = src.Where(r => r.DeletedAt == null);
         if (f.From is { } from) q = q.Where(r => r.RecordDate >= from);
         if (f.To is { } to) q = q.Where(r => r.RecordDate <= to);
         if (f.Type is { } type) q = q.Where(r => r.TxnType == type);
@@ -123,19 +164,11 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             q = q.Where(r => r.Note != null && EF.Functions.ILike(r.Note, pattern, "\\"));
         }
 
-        q = q.OrderByDescending(r => r.RecordDate).ThenByDescending(r => r.CreatedAt);
-        if (f.Limit is { } limit and > 0) q = q.Take(limit);
-
-        var rows = await q.ToListAsync(ct);
-        var items = rows.Select(r => ToDto(r, me)).ToList();
-        var daily = rows.GroupBy(r => r.RecordDate)
-            .OrderByDescending(g => g.Key)
-            .Select(g => new DailyTotal(DateRange.Fmt(g.Key),
-                g.Where(r => r.TxnType == TxnType.Expense).Sum(r => r.Amount),
-                g.Where(r => r.TxnType == TxnType.Income).Sum(r => r.Amount)))
-            .ToList();
-        return new RecordListResult(items, daily);
+        return q;
     }
+
+    /// <summary>[新增] 丟掉 ChangeTracker 中尚未儲存的異動（對話工具失敗時呼叫，BUG-01）</summary>
+    public void DiscardChanges() => db.ClearTracker();
 
     public static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
@@ -147,7 +180,17 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     }
 
     public async Task<RecordDto> CreateAsync(long me, RecordCreate input, string source, CancellationToken ct = default)
+        => (await CreateWithReplayAsync(me, input, source, ct)).Record;
+
+    /// <summary>
+    /// [調整] 新增紀錄。帶 ClientRequestId 時同一人同一 key 只會建立一筆：
+    /// 已存在（即使已在垃圾桶）就回第一次那筆，Replay = true（SA 15.5 Idempotency-Key）。
+    /// </summary>
+    public async Task<(RecordDto Record, bool Replay)> CreateWithReplayAsync(long me, RecordCreate input, string source, CancellationToken ct = default)
     {
+        if (input.ClientRequestId is { } key && await FindByClientRequestAsync(me, key, ct) is { } existing)
+            return (existing, true);
+
         ValidateAmount(input.Amount);
         var note = NormalizeNote(input.Note);
         if (!RecordSources.All.Contains(source)) throw AppException.Validation("來源不正確");
@@ -168,79 +211,123 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             CategoryId = input.CategoryId,
             Note = note,
             Source = source,
+            ClientRequestId = input.ClientRequestId,
             CreatedAt = now,
             UpdatedAt = now,
         };
         db.Records.Add(rec);
-        await db.SaveChangesAsync(ct);
-        db.ClearTracker();
-        return (await LoadAsync(rec.Id, me, ct))!;
-    }
-
-    public async Task<(RecordDto Before, RecordDto After)> UpdateAsync(long me, Guid id, RecordPatch p, string source, CancellationToken ct = default)
-    {
-        var rec = await db.Records.FirstOrDefaultAsync(r => r.Id == id && r.DeletedAt == null, ct)
-                  ?? throw AppException.NotFound();
-        if (rec.OwnerUserId != me) throw AppException.NotOwner();
-        if (p.Version is { } v && v != rec.Version) throw AppException.Concurrency();
-
-        var before = (await LoadAsync(id, me, ct))!;
-        var newType = p.Type ?? rec.TxnType;
-        var typeChanged = newType != rec.TxnType;
-
-        if (p.Amount is { } amt)
-        {
-            ValidateAmount(amt);
-            rec.Amount = amt;
-        }
-
-        if (p.Date is { } d) rec.RecordDate = d;
-        if (p.SetNote) rec.Note = NormalizeNote(p.Note);
-
-        // 方式：有指定就檢查（允許等於原值，即使已停用）；類型改了但沒指定方式 → 用新類型的預設方式
-        int methodId;
-        if (p.MethodId is { } mid) methodId = mid;
-        else if (typeChanged) methodId = await DefaultMethodIdAsync(newType, ct);
-        else methodId = rec.MethodId;
-        await EnsureLookupAsync(LookupKind.Method, methodId, newType, typeChanged ? null : rec.MethodId, ct);
-
-        // 分類：有指定就用指定；類型改了但沒指定 → 找新類型同名的啟用分類，找不到就未分類
-        int? categoryId;
-        if (p.SetCategory) categoryId = p.CategoryId;
-        else if (typeChanged && before.Category is { } oldCat)
-        {
-            var lower = oldCat.Name.ToLower();
-            categoryId = await db.Categories.Where(c => c.TxnType == newType && c.IsActive && c.Name.ToLower() == lower)
-                .Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
-        }
-        else categoryId = rec.CategoryId;
-        if (categoryId is { } cid)
-            await EnsureLookupAsync(LookupKind.Category, cid, newType, typeChanged ? null : rec.CategoryId, ct);
-
-        rec.TxnType = newType;
-        rec.MethodId = methodId;
-        rec.CategoryId = categoryId;
-        rec.UpdatedAt = time.UtcNow;
-
         try
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateException ex) when (input.ClientRequestId is { } dupKey && DbErrors.IsUniqueViolation(ex))
+        {
+            // 同一個 key 並發送兩次：另一個請求先寫入了
+            db.ClearTracker();
+            var first = await FindByClientRequestAsync(me, dupKey, ct);
+            if (first is not null) return (first, true);
+            throw;
+        }
+        finally
         {
             db.ClearTracker();
-            throw AppException.Concurrency();
         }
 
-        db.ClearTracker();
-        var after = (await LoadAsync(id, me, ct))!;
-        audit.Add(me, AuditSources.FromRecordSource(source), "RECORD_UPDATE", "ledger_record", id.ToString(), before, after);
-        await db.SaveChangesAsync(ct);
-        db.ClearTracker();
-        return (before, after);
+        return ((await LoadAsync(rec.Id, me, ct))!, false);
     }
 
-    /// <summary>軟刪除自己的紀錄</summary>
+    private async Task<RecordDto?> FindByClientRequestAsync(long me, Guid key, CancellationToken ct)
+    {
+        var r = await WithRefs().FirstOrDefaultAsync(x => x.OwnerUserId == me && x.ClientRequestId == key, ct);
+        return r is null ? null : ToDto(r, me);
+    }
+
+    /// <summary>
+    /// [調整] 修改紀錄（BUG-01、BUG-17）：先驗證所有欄位，全部通過才賦值；
+    /// 業務異動與稽核在同一個交易內寫入，任何失敗都清掉 ChangeTracker。
+    /// </summary>
+    public async Task<(RecordDto Before, RecordDto After)> UpdateAsync(long me, Guid id, RecordPatch p, string source, CancellationToken ct = default)
+    {
+        try
+        {
+            var rec = await db.Records.FirstOrDefaultAsync(r => r.Id == id && r.DeletedAt == null, ct)
+                      ?? throw AppException.NotFound();
+            if (rec.OwnerUserId != me) throw AppException.NotOwner();
+            if (p.Version is { } v && v != rec.Version) throw AppException.Concurrency();
+
+            var before = (await LoadAsync(id, me, ct))!;
+            var newType = p.Type ?? rec.TxnType;
+            var typeChanged = newType != rec.TxnType;
+
+            // 1. 驗證（不動 rec）
+            var amount = rec.Amount;
+            if (p.Amount is { } amt)
+            {
+                ValidateAmount(amt);
+                amount = amt;
+            }
+
+            var date = p.Date ?? rec.RecordDate;
+            var note = p.SetNote ? NormalizeNote(p.Note) : rec.Note;
+
+            // 方式：有指定就檢查（允許等於原值，即使已停用）；類型改了但沒指定方式 → 用新類型的預設方式
+            int methodId;
+            if (p.MethodId is { } mid) methodId = mid;
+            else if (typeChanged) methodId = await DefaultMethodIdAsync(newType, ct);
+            else methodId = rec.MethodId;
+            await EnsureLookupAsync(LookupKind.Method, methodId, newType, typeChanged ? null : rec.MethodId, ct);
+
+            // 分類：有指定就用指定；類型改了但沒指定 → 找新類型同名的啟用分類，找不到就未分類
+            int? categoryId;
+            if (p.SetCategory) categoryId = p.CategoryId;
+            else if (typeChanged && before.Category is { } oldCat)
+            {
+                var lower = oldCat.Name.ToLower();
+                categoryId = await db.Categories.Where(c => c.TxnType == newType && c.IsActive && c.Name.ToLower() == lower)
+                    .Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
+            }
+            else categoryId = rec.CategoryId;
+            if (categoryId is { } cid)
+                await EnsureLookupAsync(LookupKind.Category, cid, newType, typeChanged ? null : rec.CategoryId, ct);
+
+            // 2. 全部通過才賦值
+            rec.Amount = amount;
+            rec.RecordDate = date;
+            rec.Note = note;
+            rec.TxnType = newType;
+            rec.MethodId = methodId;
+            rec.CategoryId = categoryId;
+            rec.UpdatedAt = time.UtcNow;
+
+            // 3. 異動與稽核同一個交易
+            var after = await DbTx.RunAsync(db, async () =>
+            {
+                try
+                {
+                    await db.SaveChangesAsync(ct);
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    throw AppException.Concurrency();
+                }
+
+                db.ClearTracker();
+                var a = (await LoadAsync(id, me, ct))!;
+                audit.Add(me, AuditSources.FromRecordSource(source), "RECORD_UPDATE", "ledger_record", id.ToString(), before, a);
+                await db.SaveChangesAsync(ct);
+                return a;
+            }, ct);
+            db.ClearTracker();
+            return (before, after);
+        }
+        catch
+        {
+            db.ClearTracker();
+            throw;
+        }
+    }
+
+    /// <summary>軟刪除自己的紀錄（[調整] 與稽核同一交易，BUG-17）</summary>
     public async Task<RecordDto> SoftDeleteAsync(long me, Guid id, string source, CancellationToken ct = default)
     {
         var rec = await db.Records.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id && r.DeletedAt == null, ct)
@@ -248,36 +335,45 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         if (rec.OwnerUserId != me) throw AppException.NotOwner();
 
         var now = time.UtcNow;
-        var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeletedAt, now).SetProperty(r => r.UpdatedAt, now), ct);
-        if (affected == 0) throw AppException.NotFound();
+        var dto = await DbTx.RunAsync(db, async () =>
+        {
+            var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeletedAt, now).SetProperty(r => r.UpdatedAt, now), ct);
+            if (affected == 0) throw AppException.NotFound();
 
-        var dto = (await LoadAsync(id, me, ct))!;
-        audit.Add(me, AuditSources.FromRecordSource(source), "RECORD_DELETE", "ledger_record", id.ToString(), after: dto);
-        await db.SaveChangesAsync(ct);
+            var d = (await LoadAsync(id, me, ct))!;
+            audit.Add(me, AuditSources.FromRecordSource(source), "RECORD_DELETE", "ledger_record", id.ToString(), after: d);
+            await db.SaveChangesAsync(ct);
+            return d;
+        }, ct);
         db.ClearTracker();
         return dto;
     }
 
-    /// <summary>自己的垃圾桶（US-07）</summary>
+    /// <summary>自己的垃圾桶（US-07）；[調整] 附刪除時間的台北日期（BUG-14）</summary>
     public async Task<IReadOnlyList<RecordDto>> TrashAsync(long me, CancellationToken ct = default)
     {
         var rows = await WithRefs().Where(r => r.OwnerUserId == me && r.DeletedAt != null)
             .OrderByDescending(r => r.DeletedAt).ToListAsync(ct);
-        return rows.Select(r => ToDto(r, me)).ToList();
+        return rows.Select(r => ToDto(r, me) with { DeletedDate = DateRange.Fmt(DateOnly.FromDateTime(time.ToLocal(r.DeletedAt!.Value).DateTime)) })
+            .ToList();
     }
 
-    /// <summary>還原：他人或不存在一律 404；方式／分類停用也照樣還原</summary>
+    /// <summary>還原：他人或不存在一律 404；方式／分類停用也照樣還原（[調整] 與稽核同一交易，BUG-17）</summary>
     public async Task<RecordDto> RestoreAsync(long me, Guid id, CancellationToken ct = default)
     {
         var now = time.UtcNow;
-        var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt != null)
-            .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeletedAt, (DateTimeOffset?)null).SetProperty(r => r.UpdatedAt, now), ct);
-        if (affected == 0) throw AppException.NotFound("垃圾桶中找不到該筆紀錄");
+        var dto = await DbTx.RunAsync(db, async () =>
+        {
+            var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeletedAt, (DateTimeOffset?)null).SetProperty(r => r.UpdatedAt, now), ct);
+            if (affected == 0) throw AppException.NotFound("垃圾桶中找不到該筆紀錄");
 
-        var dto = (await LoadAsync(id, me, ct))!;
-        audit.Add(me, AuditSources.Web, "RECORD_RESTORE", "ledger_record", id.ToString(), after: dto);
-        await db.SaveChangesAsync(ct);
+            var d = (await LoadAsync(id, me, ct))!;
+            audit.Add(me, AuditSources.Web, "RECORD_RESTORE", "ledger_record", id.ToString(), after: d);
+            await db.SaveChangesAsync(ct);
+            return d;
+        }, ct);
         db.ClearTracker();
         return dto;
     }

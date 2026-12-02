@@ -460,7 +460,7 @@ public class ServiceIntegrationTests
     {
         var chat = _s.Chat(new ThrowingClaude(529));
         var result = await chat.HandleAsync(_user, ChatService.ChannelWeb, "午餐 100");
-        Assert.That(result.Reply, Does.Contain("忙碌"));
+        Assert.That(result.Reply, Does.Contain("沒有記帳"), "v1.1（SA 15.3）：本輪沒新增時明確說沒有記帳");
         Assert.That(await _s.Db.Records.CountAsync(), Is.EqualTo(0));
     }
 

@@ -62,12 +62,24 @@ public class BackupJob(IAppDb db, IBackupClient backup, ILineMessaging line, App
             foreach (var o in old) await backup.DeleteAsync(o, ct);
             return $"backup ok: {name} ({size} bytes), removed {old.Count}";
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // [調整] BUG-06：逾時（HttpClient 的 TaskCanceledException）與取消也要推播主管理員（SA 15.2）
             logger.LogError(ex, "Backup failed");
             var admin = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Role == UserRole.Admin, CancellationToken.None);
             if (admin is not null)
-                await line.PushTextAsync(admin.LineUserId, $"❌ AllMoneyBack 每日備份失敗：{ex.Message}\n（未刪除任何舊備份）", CancellationToken.None);
+            {
+                var reason = ex is OperationCanceledException ? $"逾時或被取消（{ex.Message}）" : ex.Message;
+                try
+                {
+                    await line.PushTextAsync(admin.LineUserId, $"❌ AllMoneyBack 每日備份失敗：{reason}\n（未刪除任何舊備份）", CancellationToken.None);
+                }
+                catch (Exception pushEx)
+                {
+                    logger.LogError(pushEx, "Backup failure notification failed");
+                }
+            }
+
             throw;
         }
     }

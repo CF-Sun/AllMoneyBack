@@ -108,6 +108,10 @@ public class LedgerRecord
     public int? CategoryId { get; set; }
     public string? Note { get; set; }
     public string Source { get; set; } = RecordSources.WebForm;
+
+    /// <summary>[新增] POST 冪等鍵（Idempotency-Key，V002）</summary>
+    public Guid? ClientRequestId { get; set; }
+
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -170,6 +174,9 @@ public class JobRun
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
     public string? Message { get; set; }
+
+    /// <summary>[新增] 執行次數，接手重跑時加 1（V002，BUG-09）</summary>
+    public short Attempts { get; set; } = 1;
 }
 
 public class LineWebhookEvent

@@ -1,3 +1,4 @@
+using AllMoneyBack.Core.Errors;
 using AllMoneyBack.Core.Jobs;
 using AllMoneyBack.Core.Services;
 using AllMoneyBack.Web.Infrastructure;
@@ -6,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace AllMoneyBack.Web.Controllers;
 
-/// <summary>Cloud Scheduler 以 OIDC 呼叫的排程端點（SA 2.3）。失敗回 500 讓 Scheduler 重試。</summary>
+/// <summary>Cloud Scheduler 以 OIDC 呼叫的排程端點（SA 2.3、15.5）。失敗回 500、執行中回 409，讓 Scheduler 重試。</summary>
 [ApiController]
 [Authorize(Policy = Policies.Scheduler)]
 [IgnoreAntiforgeryToken]
@@ -33,10 +34,17 @@ public class JobsController(JobRunner runner, IServiceProvider services, ILogger
         try
         {
             var outcome = await runner.RunOnceAsync(name, key, work, ct);
-            return Ok(new { job = name, runKey = key, outcome = outcome == JobOutcome.Done ? "done" : "already-ran" });
+            return outcome switch
+            {
+                JobOutcome.Done => Ok(new { job = name, runKey = key, outcome = "done", attempts = runner.Attempts }),
+                // [新增] BUG-09：執行中且未超過 12 分鐘 → 409，讓 Scheduler 依退避重試（SA 15.5）
+                JobOutcome.Running => Conflict(new { code = ErrorCodes.JobRunning, message = "工作執行中，請稍後再試", job = name, runKey = key }),
+                _ => Ok(new { job = name, runKey = key, outcome = "already-ran" }),
+            };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            // [調整] 逾時（TaskCanceledException）也回 500 JOB_FAILED（SA 15.7：以 ct.IsCancellationRequested 判斷取消）
             logger.LogError(ex, "Job {Job} {RunKey} failed", name, key);
             return StatusCode(500, new { code = "JOB_FAILED", message = ex.Message });
         }
