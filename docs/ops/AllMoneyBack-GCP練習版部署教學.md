@@ -554,8 +554,10 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ### 10.1 第一次部署（先開放直連，方便驗證）
 
-1. **☰ → Cloud Run → 建立服務（Create service）**。
-2. 選「**從現有容器映像檔部署一個修訂版本（Deploy one revision from an existing container image）**」，按「選取」→ 分頁「Artifact Registry」→ 展開 `amb` → `web` → 選第 9.2 節建好的標籤 → 「選取」。
+> ⚠️ **網站要建「服務（Service）」，不要建「工作（Job）」**。新版 Cloud Run 左側選單有：總覽、**服務**、**工作**、worker 集區、網域對應。「工作」的建立頁（標題「建立工作」，有「工作數量」「延後執行作業」欄位）是跑完就結束的批次作業，**不會產生網址、也不能對外提供網站**；本文只有第 17 節的資料搬遷（`amb-migrator`）才建 Job，**第 10 節要的是「服務」**。工作名稱／服務名稱與區域建立後都無法修改，建錯只能刪掉重建。
+
+1. 點頂端**搜尋列**輸入「**Cloud Run**」，點結果進入。左側選「**服務**」→ 上方按「**部署容器（Deploy container）**」→ 選「**服務（Service）**」（頁面標題應為「建立服務」，沒有「工作數量」欄位）。若左側找不到「服務」，也可直接按總覽頁的「部署容器」再選「服務」。
+2. 選「**從現有容器映像檔部署一個修訂版本（Deploy one revision from an existing container image）**」，「容器映像檔網址」按「選取」→ 分頁「Artifact Registry」→ 展開 `amb` → `web` → 選第 9.2 節建好的標籤 → 「選取」。映像檔網址會變成 `asia-east1-docker.pkg.dev/<專案 ID>/amb/web:<標籤>` 或帶 `@sha256:…` 的形式，兩種都可以（選 `web` 底下的映像，不是 `migrator`）。
 3. 基本設定：
 
 | 欄位 | 填什麼 |
@@ -605,6 +607,8 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
    - 網路 `amb-vpc`；子網路 `amb-subnet`
    - 流量路由：選「**只將要求傳送到私人 IP 範圍的 VPC（Route only requests to private IPs to the VPC）**」
 9. 檢查一次後按「**建立**」，等服務出現綠色勾勾（約 1～2 分鐘）。
+
+> **畫面核對說明**：本節各欄位的中英文名稱是依 Cloud Run 一般「建立服務」表單撰寫，新版畫面可能微調字眼或把設定移到不同分頁（例如「連線」與「網路」、「變數與密鑰」與「容器」的位置）。找不到時請看「**容器、連線、安全性**」區塊下的各分頁（容器、變數與密鑰、連線、安全性）逐一展開，並以欄位意思為準；仍有出入請貼截圖回報，我們再修正。
 
 重點說明：
 
@@ -904,7 +908,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 前置條件：**主管理員已在新網站用 LINE 登入過**（第 14 節驗證），且新資料庫還沒有帳目。
 
-1. **Cloud Run → 工作（Jobs）分頁 → 部署容器（Deploy container）**。
+1. 搜尋列輸入「Cloud Run」→ 左側選「**工作**」→ 上方按「**部署容器（Deploy container）**」→ 選「**工作（Job）**」（這一步才是建 Job；第 10 節請建「服務」）。
 2. 「容器映像檔 URL」按「選取」→ Artifact Registry → `amb` → `migrator` → 第 9.2 節的標籤。
 3. 填寫：
 
@@ -1054,6 +1058,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | **SQL → `amb-pg` → 使用者 → `amb_app` →「⋮ → 變更密碼」**產生新密碼並複製；**Secret Manager → `db-password` → 新增版本**貼上；再到 Cloud Run「編輯並部署新修訂版本」重新部署 |
 | log 出現 `Permission denied on secret` | `amb-run` 缺「Secret Manager 密鑰存取者」 | 重做 7.3 節第一個授權；並確認 Cloud Run 的服務帳戶是 `amb-run` |
 | 7.3 授權時進到「建立新的授權」，授權名稱欄報錯 | 誤入 Privileged Access Manager（暫時性授權功能） | 關閉該面板，改到 **☰ → IAM 與管理 → IAM → 授予存取權**，照 7.3 設定 |
+| Cloud Run 建立頁有「工作數量」「延後執行作業」，建完沒有網址 | 誤建成「工作（Job）」 | 刪除該工作，改用 **Cloud Run → 服務 → 部署容器 → 服務** 重建（10.1） |
 | 憑證一直 `PROVISIONING` 或 `FAILED_NOT_VISIBLE` | DNS 還沒生效，或 A／AAAA 有一個指錯 | 用 Google Admin Toolbox dig 確認兩筆都指向 ALB；舊的 CNAME 要刪除；等 DNS TTL 過期 |
 | 網域回 404 或 `no healthy upstream` | NEG 指到的服務名稱不對 | **網路服務 → 負載平衡 → 負載平衡元件 →「網路端點群組」→ `amb-neg`**，確認 Cloud Run 服務是 `allmoneyback` |
 | LINE 登入後 `redirect_uri` 不符 | Callback URL 與 `App__BaseUrl` 不同 | 兩邊都設 `https://allmoneyback.howhan.com.tw/auth/line/callback`（Cloud Run 變數 `App__BaseUrl` 要是 `https://allmoneyback.howhan.com.tw`） |
