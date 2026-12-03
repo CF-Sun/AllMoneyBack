@@ -10,7 +10,27 @@
 ### 本文的讀法
 
 - 操作都在 <https://console.cloud.google.com>（以下簡稱 Console）的畫面上點選、填寫。選單名稱以「**繁中名稱**（English）」並列；若你的 Console 語言是英文，就照括號內的英文找。Console 介面偶爾會調整字眼，找不到時請用最上方的**搜尋列**輸入服務名稱（例如「Cloud SQL」）直接跳過去。
-- 選單路徑寫成「**導覽選單 ☰ → 〔服務〕 → 〔頁面〕**」。導覽選單是左上角的三條橫線 ☰。
+- 選單路徑寫成「**☰ → 〔服務〕 → 〔頁面〕**」。**「☰ → 〔服務〕」這一段請一律改用頂端「搜尋列」找服務**：點最上方搜尋列，輸入服務名稱（下表），在結果的「產品」區點該服務，再照後面的頁面名稱操作。原因是新版 Console 的左側導覽（左上角 ☰）只置頂少數常用產品（帳單、IAM 與管理、Marketplace、API 和服務、Compute Engine、Kubernetes Engine、Cloud Storage、安全性…），**Cloud Run、Artifact Registry、Cloud SQL、Cloud Scheduler 等都不會直接列在上面**；要用 ☰ 的話得按最下方「**查看所有產品**」才找得到，而且 ☰ 裡的「IAM 與管理」子選單包含容易誤點的 Privileged Access Manager（見 7.3）。
+
+  | 要找的服務 | 搜尋列輸入 | 第幾節 |
+  |---|---|---|
+  | 帳單 | 帳單（Billing） | 1、2 |
+  | API 與服務 | API 和服務 | 3 |
+  | VPC 網路 | VPC 網路 | 4 |
+  | Cloud SQL | SQL 或 Cloud SQL | 5 |
+  | KMS 金鑰 | 金鑰管理（Key Management） | 6 |
+  | 儲存空間 | Cloud Storage | 6 |
+  | 服務帳戶、角色、授權 | IAM 與管理；或直接輸入「服務帳戶」「角色」「IAM」 | 7 |
+  | Secret Manager | Secret Manager | 8 |
+  | **映像庫** | **Artifact Registry** | **9** |
+  | Cloud Run | Cloud Run | 10 |
+  | 負載平衡 | 負載平衡（Load balancing） | 11 |
+  | Cloud Armor | Cloud Armor | 13 |
+  | Cloud Scheduler | Cloud Scheduler | 15 |
+  | Uptime check、記錄 | Monitoring、Logging | 16 |
+  | Cloud NAT | Cloud NAT | 18 |
+
+  搜尋結果可能同時出現「文件」「頁面」「產品」，請點有圖示的**產品／頁面**那一筆，不要點說明文件。
 - **只有兩件事無法用畫面完成，才會用到 Cloud Shell 指令**：
   1. 建置容器映像（第 9 節）
   2. 舊資料搬遷時核對檔案雜湊值（第 17.1 節）
@@ -472,7 +492,7 @@ Secret Manager → 點進該密鑰 →「**新增版本（New version）**」→
 
 ### 9.1 建立映像庫（畫面操作）
 
-1. **☰ → Artifact Registry → 建立存放區（Create repository）**。
+1. 點頂端**搜尋列**，輸入「**Artifact Registry**」，在結果的「產品」區點 **Artifact Registry**（它不在左側 ☰ 的置頂清單，也不在 IAM 與管理底下；用 ☰ 要按「查看所有產品」再找）→ 頁面上方按「**建立存放區（Create repository）**」。若第一次進入出現「啟用 API」，按「啟用」並等約 1 分鐘（第 3 節已啟用則不會出現）。
 2. 名稱 `amb`；格式 **Docker**；模式「標準（Standard）」；位置類型「區域」→ `asia-east1`；加密維持「Google 代管的加密金鑰」；按「建立」。
 3. **只保留最近的版本（省錢）**：建立畫面的「清理政策（Cleanup policies）」選「**設定政策（Set policies）**」→ 新增兩條：
    - 名稱 `keep-5`：政策類型「**保留（Keep）**」→ 保留最近版本 **5**
