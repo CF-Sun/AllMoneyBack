@@ -621,8 +621,20 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 **驗證**：
 
 1. 服務頁面上方會顯示服務網址（`https://allmoneyback-xxxxx-de.a.run.app`），**複製並記下**（12.3 節用來確認直連被擋）。
-2. 在瀏覽器網址列貼上該網址後面加 `/healthz`，應顯示 `{"status":"ok"}`。
-3. 若顯示 503 或逾時：服務頁面 →「**記錄（Logs）**」分頁看錯誤訊息，並見附錄 A「連不到資料庫」。
+2. 在瀏覽器網址列貼上該網址後面加 `/auth/login`（**不要用 `/healthz`**，見下方說明），應看到網站的登入頁面（若 LINE 尚未設定，會顯示「尚未設定」之類的文字，也算成功）。直接開網址根目錄 `/` 則會被導向登入頁。
+3. **確認資料庫也連得上**：服務頁面 →「**記錄（Logs）**」分頁，看到啟動訊息、沒有 `password authentication failed`／`Connection refused` 等錯誤，就代表啟動時的資料庫遷移成功（程式啟動會自動連資料庫套用遷移）。
+4. 若顯示 503 或逾時：同樣看「記錄」分頁的錯誤訊息，並見附錄 A「連不到資料庫」。
+
+> ⚠️ **為什麼不用 `/healthz`**：程式雖然有 `/healthz` 健康檢查端點，但 Cloud Run 的前端（Google Frontend）對 `/healthz` 這類以 `z` 結尾的路徑有保留行為，請求**可能根本到不了容器**，直接回一個 Google 標誌的 404 頁（「The requested URL /healthz was not found on this server. That's all we know.」）。這**不代表**容器壞掉。本文所有驗證、uptime check、壓測一律改用 `/auth/login`。程式端是否要加一個不被保留的健康檢查路徑（例如 `/health`），已回報給專案負責人另案處理。
+
+**怎麼分辨「Google 的 404」和「你的容器真的沒起來」**：
+
+| 看到的畫面 | 代表 | 怎麼確認 |
+|---|---|---|
+| Google 標誌＋機器人插圖的 404（上面那種） | 請求被 Google 前端擋下，沒進容器（保留路徑，或第 12.3 節鎖直連後的正常現象） | 改開 `/auth/login`；到「記錄」分頁看，**沒有**這次請求的紀錄 |
+| 網站自己的頁面（登入頁、`/pending` 等） | 容器正常 | — |
+| `503 Service Unavailable`／"The request failed because either the HTTP response was malformed or connection to the instance had an error" | 容器沒起來或沒在 8080 回應 | **Cloud Run → `allmoneyback` →「記錄」分頁**，找 ERROR 等級，看是資料庫連線、密鑰權限或 `Db__Host` 錯誤 |
+| 服務清單狀態是紅色驚嘆號、「修訂版本」分頁最新一筆失敗 | 部署當下容器就啟動失敗 | 點該修訂版本 →「記錄」，常見原因：環境變數名稱少打、密鑰沒授權（7.3） |
 
 ### 10.2 之後更新版本
 
@@ -744,7 +756,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 **驗證**：
 
-- 瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz`，應看到 `{"status":"ok"}` 且網址列有鎖頭。
+- 瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，應看到登入頁且網址列有鎖頭。
 - 瀏覽器開 `http://allmoneyback.howhan.com.tw/`（不是 https），應自動跳到 `https://…`（301 轉址）。
 
 ### 12.3 鎖住 Cloud Run 直連（只允許經過 ALB）
@@ -752,7 +764,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 1. **Cloud Run → `allmoneyback` →「網路（Networking）」分頁**（舊版為「編輯並部署新修訂版本」→「網路」）。
 2. 「輸入控制（Ingress control）」選「**內部與 Cloud Load Balancing（Internal and Cloud Load Balancing）**」，按「儲存」。
 
-**驗證**：用瀏覽器開 10.1 節記下的 `https://allmoneyback-xxxxx-de.a.run.app/healthz`，**應顯示 404（直連被擋）**；而 `https://allmoneyback.howhan.com.tw/healthz` 仍正常顯示 ok。這樣 Cloud Armor 才無法被繞過。
+**驗證**：用瀏覽器開 10.1 節記下的 `https://allmoneyback-xxxxx-de.a.run.app/auth/login`，**應顯示 Google 標誌的 404（直連被擋；鎖之前這個網址會顯示登入頁）**；而 `https://allmoneyback.howhan.com.tw/auth/login` 仍正常顯示登入頁。這樣 Cloud Armor 才無法被繞過。
 
 ---
 
@@ -780,11 +792,11 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 **驗證**：
 
 - Cloud Armor 政策清單 `amb-armor` 的「目標」欄顯示 `amb-backend`；點進去「規則」分頁有兩條（1000 節流、2147483647 允許）。
-- **壓測（畫面版）**：瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz`，按住 **F5**（或 Ctrl+R 反覆）約 1 分鐘，應在中途開始看到 **429** 錯誤頁面；停手等 1 分鐘就恢復。
+- **壓測（畫面版）**：瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，按住 **F5**（或 Ctrl+R 反覆）約 1 分鐘，應在中途開始看到 **429** 錯誤頁面；停手等 1 分鐘就恢復。
 - **壓測（選用，Cloud Shell）**：貼上下列指令，應看到大部分 200、最後幾個 429：
 
   ```bash
-  for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://allmoneyback.howhan.com.tw/healthz; done | sort | uniq -c
+  for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://allmoneyback.howhan.com.tw/auth/login; done | sort | uniq -c
   ```
 
 ---
@@ -863,10 +875,10 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | 通訊協定 | **HTTPS** |
 | 資源類型 | **網址（URL）** |
 | 主機名稱 | `allmoneyback.howhan.com.tw` |
-| 路徑 | `/healthz` |
+| 路徑 | `/auth/login` |
 | 檢查頻率 | **15 分鐘** |
 | 區域 | 勾選 **3 個**：亞太地區（Asia Pacific）、美國俄勒岡（USA-Oregon）、歐洲（Europe） |
-| 標題 | `amb-healthz` |
+| 標題 | `amb-healthz`（名稱沿用，實際檢查 `/auth/login`） |
 
 3. 按「**下一步**」→「回應驗證」維持預設（回應碼 2xx）→ 按「下一步」。
 4. 「**快訊與通知（Alert & notification）**」：開啟「**建立快訊（Create an alert）**」；通知管道按「**管理通知管道（Manage notification channels）**」→「新增」→ **Email** → 填你的信箱與顯示名稱 → 儲存 → 回到精靈重新整理並勾選這個 Email。
@@ -1006,7 +1018,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 2. **網路服務 → 負載平衡 → `amb-lb` →「編輯（Edit）」→「前端設定」**，依 11.2 節重新新增前端：HTTPS 443 的 IPv4（選已保留的 `amb-ipv4`）、IPv6（選 `amb-ipv6`），憑證選 `amb-cert`，並勾選「啟用 HTTP 至 HTTPS 重新導向」，按「更新」。
 3. **Cloud Scheduler**：4 個工作各按「⋮ → 繼續（Resume）」。
 
-**驗證**：瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz` 回 ok；轉送規則清單又有 4 條。
+**驗證**：瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login` 顯示登入頁；轉送規則清單又有 4 條。
 
 ### 19.3 練習結束，全部刪除
 
@@ -1026,7 +1038,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 - [ ] 帳單預算警示 `amb-monthly` 已建立（第 1.3 節）
 - [ ] Cloud SQL：**不是**免費試用執行個體（或已升級並縮到 `db-f1-micro`）、Enterprise、單一可用區、**無公開 IP**、自動備份 7 份、PITR 7 天、刪除保護開啟（若選 5.1.2 不升級：改確認每日匯出檔已出現在 bucket）
 - [ ] Cloud Run：1 vCPU／512 MiB、最少 0／最多 2、Direct VPC egress、輸入控制為「內部與 Cloud Load Balancing」
-- [ ] 直連 Cloud Run 網址顯示 404；`https://allmoneyback.howhan.com.tw/healthz` 顯示 ok
+- [ ] 直連 Cloud Run 網址（`…run.app/auth/login`）顯示 Google 404；`https://allmoneyback.howhan.com.tw/auth/login` 顯示登入頁
 - [ ] 代管憑證 `amb-cert` 為 ACTIVE；`http://` 會 301 轉到 `https://`
 - [ ] DNS A、AAAA 都指向 ALB（Google Admin Toolbox dig 驗證）
 - [ ] Cloud Armor `amb-armor` 已掛在 `amb-backend`，壓測出現 429
@@ -1056,7 +1068,8 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 | 症狀 | 可能原因 | 處理（畫面操作） |
 |---|---|---|
-| `/healthz` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
+| 開 `…run.app/healthz` 出現 Google 標誌的 404（The requested URL /healthz was not found on this server） | Cloud Run 前端保留 `/healthz` 路徑，請求沒進容器，並非容器壞掉 | 改開 `/auth/login`；判斷方式見 10.1 的對照表 |
+| `/auth/login` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
 | log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | **SQL → `amb-pg` → 使用者 → `amb_app` →「⋮ → 變更密碼」**產生新密碼並複製；**Secret Manager → `db-password` → 新增版本**貼上；再到 Cloud Run「編輯並部署新修訂版本」重新部署 |
 | log 出現 `Permission denied on secret` | `amb-run` 缺「Secret Manager 密鑰存取者」 | 重做 7.3 節第一個授權；並確認 Cloud Run 的服務帳戶是 `amb-run` |
 | 7.3 授權時進到「建立新的授權」，授權名稱欄報錯 | 誤入 Privileged Access Manager（暫時性授權功能） | 關閉該面板，改到 **☰ → IAM 與管理 → IAM → 授予存取權**，照 7.3 設定 |
