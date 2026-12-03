@@ -569,7 +569,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | 服務調度規模（Service scaling） | 最少執行個體 **0**；最多執行個體 **2** |
 | 輸入控制（Ingress） | **全部（All）**（驗證完畢後 12.3 再鎖） |
 
-4. 展開「**容器、磁碟區、網路、安全性（Containers, Volumes, Networking, Security）**」，在「**容器**」分頁：
+4. 展開「**容器、網路、安全性**」（英文 Containers, Networking, Security；舊版名稱含「磁碟區」），在「**容器**」分頁：
    - 容器通訊埠 `8080`（預設，維持）
    - 記憶體 **512 MiB**；CPU **1**
    - 要求逾時 **600** 秒；每個執行個體並行要求數維持預設 80
@@ -602,10 +602,12 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
    > 若首次參照密鑰時畫面提示「需要授予存取權」，按「授予」即可（`amb-run` 已在 7.3 授權，通常不會出現）。
 7. 切到「**安全性（Security）**」分頁：**服務帳戶**選 `amb-run@<專案 ID>.iam.gserviceaccount.com`。
-8. 切到「**網路（Networking）**」分頁（有些版本在「連線」）：
-   - 勾選「**將流量傳送到 VPC（Connect to a VPC for outbound traffic）**」→ 選「**直接將流量傳送到 VPC（Send traffic directly to a VPC）**」
-   - 網路 `amb-vpc`；子網路 `amb-subnet`
-   - 流量路由：選「**只將要求傳送到私人 IP 範圍的 VPC（Route only requests to private IPs to the VPC）**」
+8. 切到「**網路連線（Networking）**」分頁（新版畫面的分頁名稱是「容器」「網路連線」「安全性」三個）。這頁預設只有四個勾選項：使用 HTTP/2 端對端、工作階段相依性、**連線至虛擬私有雲，以傳出流量**、加入服務網格。**其他三個都不要勾**，只處理第三個：
+   1. 勾選「**連線至虛擬私有雲，以傳出流量（Connect to a VPC for outbound traffic）**」，下方會展開選項。
+   2. 選「**直接將流量傳送到虛擬私有雲（Send traffic directly to a VPC）**」（即 Direct VPC egress）。**不要選**「使用無伺服器 VPC 存取連接器」，那是另一種舊做法，本文沒有建連接器。
+   3. 「**網路（Network）**」選 `amb-vpc`；「**子網路（Subnet）**」選 `amb-subnet`（本文子網路 `10.10.0.0/24`，符合 Direct VPC egress 要求的 /26 以上）。「網路標記（Network tags）」留空。
+   4. 「**流量路由（Traffic routing）**」選「**只將要求傳送到私人 IP 範圍的 VPC（Route only requests to private IPs to the VPC）**」，**不要選**「將所有流量傳送到 VPC」。
+   > 上面展開後的選項名稱依官方文件（Direct VPC egress 的 Console 步驟）整理，繁中字眼可能略有差異，**以欄位意思為準**：要選的是「直接」進 VPC、網路 `amb-vpc`、子網路 `amb-subnet`、只有私有 IP 走 VPC。若展開後看不到「直接」選項，先確認第 3 節已啟用 Compute Engine API 與 Cloud Run Admin API，且區域是 `asia-east1`。
 9. 檢查一次後按「**建立**」，等服務出現綠色勾勾（約 1～2 分鐘）。
 
 > **畫面核對說明**：本節各欄位的中英文名稱是依 Cloud Run 一般「建立服務」表單撰寫，新版畫面可能微調字眼或把設定移到不同分頁（例如「連線」與「網路」、「變數與密鑰」與「容器」的位置）。找不到時請看「**容器、連線、安全性**」區塊下的各分頁（容器、變數與密鑰、連線、安全性）逐一展開，並以欄位意思為準；仍有出入請貼截圖回報，我們再修正。
