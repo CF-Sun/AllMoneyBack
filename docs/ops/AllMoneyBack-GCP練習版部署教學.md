@@ -807,10 +807,19 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 | Channel | 欄位 | 值 | 何時改 |
 |---|---|---|---|
-| LINE Login（與 Bot 同 Provider） | Callback URL | `https://allmoneyback.howhan.com.tw/auth/line/callback` | 現在 |
+| LINE Login（與 Bot 同 Provider） | Callback URL | `https://allmoneyback.howhan.com.tw/auth/line/callback`；**若要在網域生效前就用 Cloud Run 直連網址測試登入，再多加一行** `https://<10.1 記下的 Cloud Run 網址>/auth/line/callback`（例如 `https://allmoneyback-385892630353.asia-east1.run.app/auth/line/callback`） | 現在 |
 | LINE Login | Linked LINE Official Account | 現有 Bot | 現在 |
 | LINE Login | 發布狀態 | **Published**（Developing 狀態只有開發者本人能登入） | 正式開放前 |
 | Messaging API（現有 Bot） | Webhook URL | `https://allmoneyback.howhan.com.tw/webhooks/line` | **切換當天**（第 17 節步驟 6） |
+
+**Callback URL 登記的位置與規則**（沒登記或不一致，LINE 會顯示「400 Bad Request：Invalid redirect_uri value. Check if it is registered in a LINE developers site」）：
+
+1. 開 <https://developers.line.biz/console/> → 選你的 Provider → 選 **LINE Login 的 Channel**（不是 Messaging API 那個）。
+2. 上方分頁選「**LINE Login**」（不是「Basic settings」）→ 找到「**Callback URL**」欄位 → 按「Edit」。
+3. 每個網址一行（可多行），貼上要用的網址後按「Update」。
+4. **登記的網址必須和程式送出的 `redirect_uri` 逐字相同**：`https` 開頭、主機名稱完全一致（網站是用哪個網址開的，就登記那個網址）、路徑固定是 `/auth/line/callback`、**結尾不加斜線**、不含查詢字串。程式送出的 `redirect_uri` 取自你**瀏覽器實際開啟的網址**，不是 `App__BaseUrl`；所以用 `*.run.app` 直連網址登入就要登記 `*.run.app` 那一行，用 `allmoneyback.howhan.com.tw` 登入就要登記網域那一行。
+5. 要確認程式實際送出什麼：登入失敗頁的網址列有 `redirect_uri=`（已 URL 編碼，`%3A%2F%2F` 就是 `://`），把它解碼後整串複製貼到 Callback URL 最準確。
+6. 第 12.3 節鎖住直連後，`*.run.app` 那一行就不會再被用到，可以刪掉。
 
 > 練習期間若舊系統還在服務，**不要先改 Bot 的 Webhook URL**，否則舊系統會收不到 LINE 訊息。
 
@@ -1076,6 +1085,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | Cloud Run 建立頁有「工作數量」「延後執行作業」，建完沒有網址 | 誤建成「工作（Job）」 | 刪除該工作，改用 **Cloud Run → 服務 → 部署容器 → 服務** 重建（10.1） |
 | 憑證一直 `PROVISIONING` 或 `FAILED_NOT_VISIBLE` | DNS 還沒生效，或 A／AAAA 有一個指錯 | 用 Google Admin Toolbox dig 確認兩筆都指向 ALB；舊的 CNAME 要刪除；等 DNS TTL 過期 |
 | 網域回 404 或 `no healthy upstream` | NEG 指到的服務名稱不對 | **網路服務 → 負載平衡 → 負載平衡元件 →「網路端點群組」→ `amb-neg`**，確認 Cloud Run 服務是 `allmoneyback` |
+| LINE 顯示「400 Bad Request：Invalid redirect_uri value. Check if it is registered in a LINE developers site」 | 登入時瀏覽器所用網址（例如 `*.run.app` 直連網址）沒有登記在 LINE Login Channel 的 Callback URL | 照第 14 節「Callback URL 登記的位置與規則」，把失敗頁網址列 `redirect_uri=` 解碼後的完整網址加進去 |
 | LINE 登入後 `redirect_uri` 不符 | Callback URL 與 `App__BaseUrl` 不同 | 兩邊都設 `https://allmoneyback.howhan.com.tw/auth/line/callback`（Cloud Run 變數 `App__BaseUrl` 要是 `https://allmoneyback.howhan.com.tw`） |
 | 排程回 401／403 | `Jobs__Audience` 或 `Jobs__ServiceAccountEmail` 與排程設定不同 | 確認排程「目標對象」等於 `https://allmoneyback.howhan.com.tw`、服務帳戶是 `amb-scheduler`，並與 Cloud Run 對應變數逐字一致 |
 | 備份工作失敗、主管理員收到 LINE 通知 | Cloud SQL 服務帳戶無法寫 bucket，或 `amb-run` 缺匯出權限 | 重做 6.2 節最後一個授權與 7.2、7.3 節自訂角色 |
