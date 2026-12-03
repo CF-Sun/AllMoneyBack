@@ -417,17 +417,23 @@ gcloud sql instances describe amb-pg --format="value(serviceAccountEmailAddress)
 
 ### 7.3 把角色授權給 `amb-run`
 
-**☰ → IAM 與管理 → IAM → 授予存取權（Grant access）**：
+> ⚠️ **不要使用「Privileged Access Manager（PAM，特殊權限存取管理）」**。左側 IAM 與管理選單裡有一項「Privileged Access Manager」，它是「暫時性授權」功能（要填授權名稱、持續時間上限、要求者與核准者），**不是**本節要的永久角色授權。誤入該頁會看到「建立新的授權」表單，授權名稱欄只接受小寫英文、數字、連字號，貼上 `amb-run@…` 信箱會報錯；請直接關閉，改走下面的路徑。
+>
+> 正確位置是左側選單的 **「IAM」**（身分與存取權管理頁，不是 Privileged Access Manager），頁面上方的按鈕叫「**授予存取權（Grant access）**」。找不到時，從**搜尋列輸入「IAM」**，選結果裡 IAM 與管理的「IAM」。
 
-1. 新增主體：`amb-run@<專案 ID>.iam.gserviceaccount.com`
-2. 指派角色（按「新增其他角色」加第二個）：
-   - **Secret Manager 密鑰存取者（Secret Manager Secret Accessor）**
-   - **AMB Cloud SQL export**（自訂角色，在「自訂」分類底下）
-3. 按「儲存」。
+**☰ → IAM 與管理 → IAM → 授予存取權（Grant access）**（這是專案層級授權）：
+
+1. 在右側「授予存取權」面板的「**新增主體（New principals）**」欄貼上 `amb-run@<專案 ID>.iam.gserviceaccount.com`（要從下拉建議選取）。
+2. 「**指派角色（Assign roles）**」依序加兩個（按「新增其他角色」加第二個）：
+   - **Secret Manager 密鑰存取者（Secret Manager Secret Accessor）**（在「選取角色」的篩選框輸入名稱）
+   - **AMB Cloud SQL export**（7.2 建立的自訂角色，在篩選框輸入 `AMB`，或在「自訂」分類底下）
+3. **不要**按「新增 IAM 條件」，也不用填持續時間；直接按「儲存（Save）」。
+
+> 這兩個角色是授予在「專案」層級，範圍是整個專案；練習版只有 6 個機密與 1 個資料庫，這樣最簡單。若想更嚴格，也可改在資源上授權：Secret Manager 各密鑰 →「權限」分頁，或 SQL 執行個體，但步驟較多，練習版不需要。
 
 再到 **Cloud Storage → 值區 → `<BUCKET>` → 權限 → 授予存取權**：主體 `amb-run@<專案 ID>.iam.gserviceaccount.com`、角色「**Storage 物件管理員**」（列出與刪除舊備份、搬遷時讀取 `ledger.db`）。
 
-**驗證**：**IAM** 頁面，勾選「包含 Google 提供的角色授權」並搜尋 `amb-run`，該列顯示「Secret Manager 密鑰存取者」與「AMB Cloud SQL export」兩個角色。
+**驗證**：**IAM** 頁面（不是 PAM），勾選「包含 Google 提供的角色授權」並搜尋 `amb-run`，該列顯示「Secret Manager 密鑰存取者」與「AMB Cloud SQL export」兩個角色。
 
 > 與 SA 14.3 的差異：練習版先不建 `amb-deployer`（GitHub Actions 自動部署），用 Console 與 Cloud Shell 手動部署。熟悉後再依 SA 14.11 補做。
 
@@ -1027,6 +1033,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | `/healthz` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
 | log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | **SQL → `amb-pg` → 使用者 → `amb_app` →「⋮ → 變更密碼」**產生新密碼並複製；**Secret Manager → `db-password` → 新增版本**貼上；再到 Cloud Run「編輯並部署新修訂版本」重新部署 |
 | log 出現 `Permission denied on secret` | `amb-run` 缺「Secret Manager 密鑰存取者」 | 重做 7.3 節第一個授權；並確認 Cloud Run 的服務帳戶是 `amb-run` |
+| 7.3 授權時進到「建立新的授權」，授權名稱欄報錯 | 誤入 Privileged Access Manager（暫時性授權功能） | 關閉該面板，改到 **☰ → IAM 與管理 → IAM → 授予存取權**，照 7.3 設定 |
 | 憑證一直 `PROVISIONING` 或 `FAILED_NOT_VISIBLE` | DNS 還沒生效，或 A／AAAA 有一個指錯 | 用 Google Admin Toolbox dig 確認兩筆都指向 ALB；舊的 CNAME 要刪除；等 DNS TTL 過期 |
 | 網域回 404 或 `no healthy upstream` | NEG 指到的服務名稱不對 | **網路服務 → 負載平衡 → 負載平衡元件 →「網路端點群組」→ `amb-neg`**，確認 Cloud Run 服務是 `allmoneyback` |
 | LINE 登入後 `redirect_uri` 不符 | Callback URL 與 `App__BaseUrl` 不同 | 兩邊都設 `https://allmoneyback.howhan.com.tw/auth/line/callback`（Cloud Run 變數 `App__BaseUrl` 要是 `https://allmoneyback.howhan.com.tw`） |
