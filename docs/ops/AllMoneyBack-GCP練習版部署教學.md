@@ -647,7 +647,9 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ## 11. 外部 ALB + 代管憑證 + IPv4/IPv6 + CDN
 
-整個負載平衡器在同一個精靈裡建立。**☰ → 網路服務（Network services）→ 負載平衡（Load balancing）→ 建立負載平衡器（Create load balancer）**。
+整個負載平衡器在同一個精靈裡建立。頂端**搜尋列輸入「負載平衡」（Load balancing）**，點結果「負載平衡」（屬網路服務）→ 上方「**建立負載平衡器（Create load balancer）**」。
+
+> **自訂網域的前提**：你必須已經擁有 `howhan.com.tw`（或要使用的網域），並且能進入它的 **DNS 管理頁面**新增 A、AAAA 記錄（網域註冊商或 DNS 代管服務，如 GoDaddy、Cloudflare、PChome、中華電信 HiNet 等）。本節建好負載平衡器後會得到兩個固定 IP，第 12 節再到 DNS 管理頁面指過去。**只用 `*.run.app` 網址不需要做第 11～13 節**，但 LINE Callback URL 與網站網址都要用 run.app 那一個，且沒有 Cloud Armor／IPv6／CDN。
 
 ### 11.1 選類型
 
@@ -724,7 +726,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ### 11.5 記下兩個 IP
 
-**☰ → VPC 網路 → IP 位址（IP addresses）**（或在負載平衡器詳細資料頁的「前端」區看到），找到 `amb-ipv4`、`amb-ipv6` 兩列，**把兩個位址記下**，下一節設定 DNS 要用。
+搜尋列輸入「**IP 位址**」（**VPC 網路 → IP 位址**）（或在負載平衡器詳細資料頁的「前端」區看到），找到 `amb-ipv4`、`amb-ipv6` 兩列，**把兩個位址記下**，下一節設定 DNS 要用。
 
 **驗證**：
 
@@ -751,7 +753,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ### 12.2 等代管憑證變成 ACTIVE（15 分鐘～數小時）
 
-1. **☰ → 網路服務 → 負載平衡 → 點 `amb-lb`**，在「前端」區看憑證欄；或 **負載平衡 → 上方「憑證」分頁** → 點 `amb-cert`。
+1. 搜尋列輸入「**負載平衡**」→ 點 `amb-lb`，在「前端」區看憑證欄；或 **負載平衡 → 上方「憑證」分頁** → 點 `amb-cert`。
 2. 「狀態」從 `PROVISIONING` 變 `ACTIVE`，且網域 `allmoneyback.howhan.com.tw` 的狀態也是 `ACTIVE` 即完成。
 
 **驗證**：
@@ -765,6 +767,27 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 2. 「輸入控制（Ingress control）」選「**內部與 Cloud Load Balancing（Internal and Cloud Load Balancing）**」，按「儲存」。
 
 **驗證**：用瀏覽器開 10.1 節記下的 `https://allmoneyback-xxxxx-de.a.run.app/auth/login`，**應顯示 Google 標誌的 404（直連被擋；鎖之前這個網址會顯示登入頁）**；而 `https://allmoneyback.howhan.com.tw/auth/login` 仍正常顯示登入頁。這樣 Cloud Armor 才無法被繞過。
+
+### 12.4 網域生效後，必須同步更新的地方
+
+| 地方 | 做什麼 | 位置 |
+|---|---|---|
+| **LINE Login Callback URL** | 確認已有 `https://allmoneyback.howhan.com.tw/auth/line/callback`（第 14 節表格）；網域登入測試成功、12.3 鎖直連後，可把 `*.run.app/auth/line/callback` 那一行刪掉 | LINE Developers → LINE Login Channel → 「LINE Login」分頁 → Callback URL |
+| **Cloud Run 環境變數** | `App__BaseUrl`、`Jobs__Audience` 應該是 `https://allmoneyback.howhan.com.tw`（10.1 第 5 步已這樣設）。若當時填的是 run.app，改成網域後按「部署」 | 搜尋列「Cloud Run」→ `allmoneyback` →「編輯並部署新修訂版本」→「容器」→「變數與密鑰」 |
+| **Cloud Scheduler 4 個排程** | 目標網址須是 `https://allmoneyback.howhan.com.tw/internal/jobs/...`，「目標對象（Audience）」是 `https://allmoneyback.howhan.com.tw`（第 15 節）；若曾填 run.app 網址要改，否則 12.3 鎖直連後排程會 404 | 搜尋列「Cloud Scheduler」→ 每個工作「編輯」 |
+| **12.3 鎖直連** | 網域用 `https://allmoneyback.howhan.com.tw/auth/login` 能登入並開啟頁面後再鎖（鎖了以後 `*.run.app` 不能再用） | 12.3 |
+| **LINE Bot Webhook** | 切換當天才改（第 14、17 節） | LINE Developers → Messaging API |
+
+> **用網域登入時**，LINE 送出的 `redirect_uri` 是 `https://allmoneyback.howhan.com.tw/auth/line/callback`；沒登記就會再看到 400 Invalid redirect_uri，處理見第 14 節。
+
+### 12.5 現在就做：從「只用 run.app」切換到自訂網域的順序
+
+1. 11.1～11.5：建負載平衡器（含 `amb-cert`、兩個 IP、`amb-backend`、NEG）。約 10～15 分鐘。
+2. 12.1：到 DNS 管理頁面新增 A、AAAA 兩筆記錄，用 Google Admin Toolbox 驗證。
+3. 12.2：等憑證 ACTIVE（通常 15 分鐘～數小時；DNS 沒設對會卡 `FAILED_NOT_VISIBLE`）。
+4. 第 14 節：LINE Callback URL 確認有網域那一行。
+5. 用網域登入測試成功 → 12.3 鎖直連 → 12.4 其餘項目。
+6. （選用，省錢）練習結束或不需要 Cloud Armor／CDN 時，見第 19 節停掉轉送規則，此時網域不會服務，要重新用 run.app 網址並解除 12.3 的鎖。
 
 ---
 
