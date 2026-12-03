@@ -265,7 +265,7 @@ flowchart LR
 3. 展開「**顯示設定選項（Show configuration options）**」，逐項檢查：
    - **機器設定（Machine configuration）**：Sandbox 對應「共用核心、1 vCPU、0.6 GB」（即 `db-f1-micro`）。
    - **儲存空間（Storage）**：儲存空間類型 SSD；容量 **10 GB**；勾選「啟用自動增加儲存空間」。
-   - **連線（Connections）**：**取消勾選「公開 IP（Public IP）」**，勾選「**私人 IP（Private IP）**」；網路選 `amb-vpc`。若畫面提示「需要設定私人服務存取」，代表第 4.2 節沒成功，先回去補。「已授權網路」維持空白。
+   - **連線（Connections）**（建立後可在左側「連線設定」檢視）：**取消勾選「公開 IP（Public IP）」**，勾選「**私人 IP（Private IP）**」；網路選 `amb-vpc`。若畫面提示「需要設定私人服務存取」，代表第 4.2 節沒成功，先回去補。「已授權網路」維持空白。
    - **資料保護（Data protection）**（**僅一般付費執行個體才有這些選項**；若畫面這裡是灰色或標示「不適用」，代表你建的是免費試用執行個體，請看上方 5.1 的說明與 5.1.1）：
      - 自動備份：開啟；備份時段選在台北凌晨 3 點附近（若畫面用 UTC 顯示，選 **19:00～23:00**）；保留備份數量 **7**
      - 啟用時間點復原（Point-in-time recovery）：**勾選**；記錄保留天數 **7**
@@ -278,7 +278,7 @@ flowchart LR
 #### 5.1.1 選擇 B：把免費試用執行個體升級（才能設定備份）
 
 1. **☰ → SQL**，點進試用執行個體名稱（例如 `amb-pg`）。
-2. 在「概覽（Overview）」頁最上方「**試用剩餘天數（Days left on trial）**」橫幅，按「**立即升級（Upgrade now）**」。
+2. 在「總覽（Overview）」頁最上方「**試用剩餘天數（Days left on trial）**」橫幅，按「**立即升級（Upgrade now）**」。
 3. 進入「升級 Cloud SQL 免費執行個體」頁，確認區域是 `asia-east1`，閱讀功能比較表後再按一次「**立即升級（Upgrade now）**」。升級**不中斷、不遺失資料**，執行個體 ID 與連線資訊不變。
 4. **從這一刻起開始計費**。Google 文件說明升級後可以更改機型與其他設定，**請立刻**做下一步，避免 8 vCPU／64 GB 的機型持續計費：
    - **SQL → `amb-pg` →「編輯（Edit）」→「機器設定」**：把版本改為 **Enterprise**、機器等級改為 **Sandbox（`db-f1-micro`）**（若畫面不允許直接降版本，改選最小的專用核心機型，並在第 0.3 節預算中改用 Google 價格計算機重估）。
@@ -309,13 +309,31 @@ flowchart LR
 
 > 若剪貼簿被覆蓋、來不及存，可在「使用者」頁面對 `amb_app` 按「⋮ → 變更密碼」重新產生一個。密碼從頭到尾只會在剪貼簿出現，不要貼進任何文件或聊天。
 
-### 5.3 記下私有 IP
+### 5.3 記下私有 IP 與服務帳戶
 
-1. 回到 `amb-pg` 的「**概覽（Overview）**」頁。
-2. 在「連線到這個執行個體（Connect to this instance）」區塊找到「**私人 IP 位址（Private IP address）**」，應為 `10.` 開頭，例如 `10.x.x.x`。**把它記在你的筆記**（第 10 節要填 `Db__Host`）。
-3. 同一頁往下找到「**服務帳戶（Service account）**」，是一組像 `p123456789-abcdef@gcp-sa-cloud-sql.iam.gserviceaccount.com` 的信箱，**一併記下**（第 6.2 節要授權它寫入備份 bucket）。
+> 新版 Cloud SQL 的左側選單是：總覽、對話、Cloud SQL Studio、設定、系統深入分析、查詢洞察、**連線設定**、使用者、資料庫、備份、複本、作業。「總覽」頁已**沒有**「連線到這個執行個體」區塊，私有 IP 改放在「連線設定」。
 
-**驗證**：概覽頁顯示：狀態「可執行（Runnable）」、機器類型 `db-f1-micro`／共用核心、**沒有「公開 IP 位址」**、只有「私人 IP 位址」。再到 **SQL → `amb-pg` →「備份（Backups）」** 頁，確認可看到「自動備份已啟用」與「時間點復原已啟用」（試用執行個體這裡會是不適用）。
+**記下私有 IP（第 10 節填 `Db__Host`）**
+
+1. 點進 `amb-pg`，左側選單選「**連線設定（Connectivity）**」，停在最前面的「**摘要**」分頁。
+2. 在「**網路**」區塊可看到：連線名稱（格式 `<專案 ID>:asia-east1:amb-pg`）、私人 IP 連線「已啟用」、私人服務連線（PSA）Enabled、關聯網路 `amb-vpc`、公開 IP 連線「**已停用**」、預設 TCP 埠 5432。
+3. 「**內部 IP 位址**」就是私有 IP，`10.` 開頭，例如 `10.121.128.3`（在「分配的 IP 範圍」下方）。按右側複製圖示，**記在你的筆記**。
+   - 不要抄「寫入端點（Write endpoint）」那串 `xxxx.global.sql-psa.goog.` 網址；本文 `Db__Host` 用的是內部 IP 位址。
+
+**記下 Cloud SQL 服務帳戶信箱（第 6.2 節授權寫入備份 bucket 用）**
+
+這組信箱是每個執行個體專屬的，格式像 `p123456789-abcdef@gcp-sa-cloud-sql.iam.gserviceaccount.com`。新版 Console 把它放在哪個頁面，我們**無法從官方文件確認**，建議依序嘗試：
+
+1. 先在「**總覽**」頁往下捲，找「服務帳戶（Service account）」欄位；找到就複製。
+2. 找不到時，用 Cloud Shell 查（Cloud Shell 開法見 2.3；`amb-pg` 是第 5.1 節的執行個體 ID）：
+
+```bash
+gcloud sql instances describe amb-pg --format="value(serviceAccountEmailAddress)"
+```
+
+輸出的那一行就是信箱，複製起來備用。這個指令只是讀取資訊，不會更動任何設定。
+
+**驗證**：「總覽」頁狀態為綠色勾勾、機器類型 `db-f1-micro`／共用核心；「連線設定 → 摘要」顯示私人 IP 連線「已啟用」、公開 IP 連線「**已停用**」，且看得到內部 IP 位址。再到 **SQL → `amb-pg` → 左側「備份」** 頁，確認可看到「自動備份已啟用」與「時間點復原已啟用」（試用執行個體這裡會是不適用）。
 
 ---
 
@@ -534,7 +552,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | `App__BaseUrl` | `https://allmoneyback.howhan.com.tw` |
 | `App__TimeZone` | `Asia/Taipei` |
 | `Db__Instance` | `<專案 ID>:asia-east1:amb-pg` |
-| `Db__Host` | 5.3 節記下的**私人 IP**（`10.x.x.x`） |
+| `Db__Host` | 5.3 節記下的**內部 IP 位址**（`10.x.x.x`，位於「連線設定 → 摘要」） |
 | `Db__Name` | `allmoneyback` |
 | `Db__User` | `amb_app` |
 | `Backup__Bucket` | `<BUCKET>`（即 `<專案 ID>-backups`） |
