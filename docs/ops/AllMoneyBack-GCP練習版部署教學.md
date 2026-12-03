@@ -647,6 +647,50 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ## 11. 外部 ALB + 代管憑證 + IPv4/IPv6 + CDN
 
+### 11.0 方案選擇：負載平衡器 vs 較省錢方案（先看這段再決定要不要做 11～13）
+
+**問：用自己的網域一定要用負載平衡器加 Cloud Armor 嗎？ 答：不一定。** 自訂網域有三種做法，官方文件的建議是負載平衡器，但費用最高：
+
+| 方案 | 月費（概估） | 官方狀態 | 能不能用在本練習版 |
+|---|---|---|---|
+| **A. 外部 ALB（本文第 11～13 節）** | 約 US$24～25（ALB 約 18～19 ＋ Cloud Armor 約 6） | 官方列為「**建議**」做法 | 可以；唯一能用 Cloud Armor、CDN、IPv6、鎖直連的方案 |
+| **B. Cloud Run 網域對應（Domain mappings）** | 文件未列額外費用（Cloud Run 本身用量照算） | **預覽版（Preview）**；文件說「不建議用於正式環境」 | 可以；asia-east1 在文件的支援清單內（依官方文件摘要，請以畫面為準） |
+| C. Firebase Hosting 轉送到 Cloud Run | 低（文件稱「價格低」） | 文件列為選項 | 需另外裝 Firebase CLI、寫 `firebase.json`，且須 Firebase 專案；**本教學不提供步驟**（未驗證） |
+| D. 不用自己的網域，只用 `*.run.app` | 0 | 正式 | 可以；LINE Callback URL 與所有網址都用 run.app 那個 |
+
+**方案 B 的限制**（官方文件）：預覽版、可能「支援有限」；**不能用自己的憑證、也不能用萬用字元憑證**；TLS 1.0/1.1 無法關閉（需要只用 TLS 1.2 要改用 ALB 或 Firebase）；只能把網域對應到根路徑 `/`；官方文件**沒有提到延遲數字**，我們也沒有實測。
+
+**對教學其他部分的影響**：
+
+| 項目 | A. ALB | B. 網域對應 | D. 只用 run.app |
+|---|---|---|---|
+| 第 11、12.1、12.2、13 節（ALB、DNS A/AAAA、憑證、Cloud Armor） | 照做 | **整段略過**，改做下面 11.0.1 | 略過 |
+| 12.3 鎖直連 | 可鎖（輸入控制「內部與 Cloud Load Balancing」） | **不要鎖**：保持輸入控制「**全部**」。網域對應不經過負載平衡器，官方文件未說明與「內部與 Cloud Load Balancing」是否相容，鎖了很可能連網域也打不開（未驗證）。run.app 網址仍可直連，由程式自己驗證 LINE 登入與排程 OIDC | 不鎖 |
+| Cloud Armor 限流 | 有 | **沒有**（官方文件只把 Cloud Armor 放在 ALB 方案）；濫用防護只剩 Cloud Run 最多 2 個執行個體的上限（也是花費上限） | 沒有 |
+| Cloud Scheduler 網址、目標對象 | 網域 | 網域（目標對象要與 `Jobs__Audience` 相同；兩者都用網域即可） | 用 run.app，`Jobs__Audience` 也改 run.app |
+| LINE Callback URL | 網域 | 網域（第 14 節）；run.app 那行可保留或刪 | 只登記 run.app 那行 |
+| uptime check | 網域 | 網域，路徑 `/auth/login` | run.app 主機名稱 |
+| 月費（0.3 節合計） | 約 37～45 | 約 **12～20**（扣掉 ALB＋Cloud Armor 約 25） | 同 B |
+
+**我的建議**：這個練習版是**個人使用、資料量小**，我建議**先用 B（網域對應）**，省約 US$25／月（約 NT$800），而且 DNS 設定只有一筆；若預覽版出問題或日後要加防護，再改回 A（第 11～13 節都已寫好，且 B 與 A 可以隨時切換）。若你連自己的網域都不需要，D 最省。如果這是長期正式使用、要擋惡意流量，才選 A。**注意 B 是預覽版**，行為與限制可能改變。
+
+#### 11.0.1 方案 B 的畫面步驟（Cloud Run 網域對應）
+
+> 以下依官方文件整理，Console 實際字眼可能不同，**以欄位意思為準**；做不下去時請貼截圖。前提：你擁有 `howhan.com.tw`，且能進 DNS 管理頁面新增記錄。
+
+1. 搜尋列輸入「**Cloud Run**」進入，左側選「**網域對應（Domain mappings）**」→「**新增對應（Add mapping）**」。
+2. 「服務」選 `allmoneyback`；對應類型選「**Cloud Run 網域對應（Cloud Run Domain Mappings）**」（不是負載平衡器）；若畫面跳出區域不支援的提示，代表該區域不可用，請改走方案 A 或 D。
+3. 網域：選「**驗證新網域（Verify a new domain）**」→ 輸入 `howhan.com.tw`（驗證的是**根網域**，不是 `allmoneyback.howhan.com.tw`）→ 依畫面指示完成 Google 網站所有權驗證（通常是到 DNS 管理頁面新增一筆畫面給你的 **TXT 記錄**，等數分鐘後按「驗證」）。若你的 Google 帳號先前已驗證過該網域，可跳過。
+4. 驗證完成後，網域下拉選「`allmoneyback.howhan.com.tw`」（子網域）→「**繼續**」。
+5. 畫面會顯示要新增的 **DNS 記錄**（子網域通常是一筆 **CNAME**，值畫面會給；若畫面給的是 A／AAAA，就兩種都新增）。到你的 DNS 管理頁面，在主機名稱 `allmoneyback` 新增該記錄，TTL 300；若原本已有同名 A、AAAA 或 CNAME，要先刪除。用 <https://toolbox.googleapps.com/apps/dig/> 驗證。
+6. 回 Cloud Run 網域對應頁，按「完成（Done）」。憑證由 Google 自動簽發，官方文件說**通常約 15 分鐘，最久可到 24 小時**；狀態變成綠色勾勾（憑證已佈建）即完成。
+7. 瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，應看到登入頁且有鎖頭。
+8. 接著做第 12.4 節的同步項目（**跳過 12.3 鎖直連**）：LINE Callback URL 加入網域那行、Cloud Run 的 `App__BaseUrl`／`Jobs__Audience` 確認是網域、Cloud Scheduler 目標網址與對象是網域。
+9. 預算：第 0.3 節合計扣掉 ALB 與 Cloud Armor，約 US$12～20；第 13 節 Cloud Armor、第 20 節檢查表中 ALB／Cloud Armor／鎖直連相關項目略過。
+
+**不確定、需你實際操作確認的事**：Console 的網域對應頁字眼與步驟、asia-east1 是否真的可新增對應、憑證實際等待時間、方案 B 預覽版的實際穩定度與延遲（官方文件沒有給數字）。
+
+
 整個負載平衡器在同一個精靈裡建立。頂端**搜尋列輸入「負載平衡」（Load balancing）**，點結果「負載平衡」（屬網路服務）→ 上方「**建立負載平衡器（Create load balancer）**」。
 
 > **自訂網域的前提**：你必須已經擁有 `howhan.com.tw`（或要使用的網域），並且能進入它的 **DNS 管理頁面**新增 A、AAAA 記錄（網域註冊商或 DNS 代管服務，如 GoDaddy、Cloudflare、PChome、中華電信 HiNet 等）。本節建好負載平衡器後會得到兩個固定 IP，第 12 節再到 DNS 管理頁面指過去。**只用 `*.run.app` 網址不需要做第 11～13 節**，但 LINE Callback URL 與網站網址都要用 run.app 那一個，且沒有 Cloud Armor／IPv6／CDN。
