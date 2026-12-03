@@ -683,6 +683,11 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 3. 網域：選「**驗證新網域（Verify a new domain）**」→ 輸入 `howhan.com.tw`（驗證的是**根網域**，不是 `allmoneyback.howhan.com.tw`）→ 依畫面指示完成 Google 網站所有權驗證（通常是到 DNS 管理頁面新增一筆畫面給你的 **TXT 記錄**，等數分鐘後按「驗證」）。若你的 Google 帳號先前已驗證過該網域，可跳過。
 4. 驗證完成後，網域下拉選「`allmoneyback.howhan.com.tw`」（子網域）→「**繼續**」。
 5. 畫面會顯示要新增的 **DNS 記錄**（子網域通常是一筆 **CNAME**，值畫面會給；若畫面給的是 A／AAAA，就兩種都新增）。到你的 DNS 管理頁面，在主機名稱 `allmoneyback` 新增該記錄，TTL 300；若原本已有同名 A、AAAA 或 CNAME，要先刪除。用 <https://toolbox.googleapps.com/apps/dig/> 驗證。
+   - **刪除記錄只限「同名衝突」**：要刪的只有主機名稱剛好也是 `allmoneyback` 的 A、AAAA、CNAME（且不是你剛新增的那筆）。**其他名稱的記錄一律不要動**，例如 `howhan.com.tw` 與 `www` 的 CNAME、別的子網域（如 `howsalon`）的 A，以及根網域上的 **TXT 驗證記錄**（`google-site-verification=…`）；TXT 要保留，Google 會定期檢查網域所有權，刪了之後網域對應可能失效。
+   - **Cloudflare 使用者**（DNS 由 Cloudflare 代管，記錄的雲朵圖示是橘色「通過 Proxy 處理」）：
+     1. 發憑證期間，`allmoneyback` 那筆 CNAME（內容 `ghs.googlehosted.com`）要把 Proxy 狀態改為「**僅 DNS（DNS only，灰色雲）**」：點該列「編輯」→ 按橘色雲變灰色 → 儲存。橘色雲會讓 Google 驗證與簽發憑證時看到的是 Cloudflare 而不是 Google，常導致憑證一直卡在佈建中。
+     2. 等 Cloud Run 網域對應顯示憑證已佈建（綠色勾勾）、網站用網域能開之後，建議**維持灰雲**，這樣最單純。
+     3. 若之後一定要開橘色雲（用 Cloudflare 的防護或快取）：Cloudflare 的「SSL/TLS → 概觀」加密模式必須選「**完整（嚴格）（Full (strict)）**」，**不要選「彈性（Flexible）」**，否則 Cloudflare 以 HTTP 連回 Google，Cloud Run 會一直重新導向 HTTPS，瀏覽器出現「重新導向次數過多」。開 Proxy 後 LINE 登入與排程是否正常、憑證續期是否受影響，我們沒有實測，請開了之後重新做一次 LINE 登入與「強制執行」排程驗證。
 6. 回 Cloud Run 網域對應頁，按「完成（Done）」。憑證由 Google 自動簽發，官方文件說**通常約 15 分鐘，最久可到 24 小時**；狀態變成綠色勾勾（憑證已佈建）即完成。
 7. 瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，應看到登入頁且有鎖頭。
 8. 接著做第 12.4 節的同步項目（**跳過 12.3 鎖直連**）：LINE Callback URL 加入網域那行、Cloud Run 的 `App__BaseUrl`／`Jobs__Audience` 確認是網域、Cloud Scheduler 目標網址與對象是網域。
