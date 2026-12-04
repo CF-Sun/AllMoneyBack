@@ -21,6 +21,9 @@
     <select id="f-main" class="h-11 min-w-0 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:w-48"><option value="">全部主分類</option></select>
     <label class="sr-only" for="f-sub">子分類</label>
     <select id="f-sub" class="h-11 min-w-0 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:w-56"><option value="">全部子分類</option></select>
+    @* 帳戶篩選只在「記錄人」選自己時出現（C2、C3） *@
+    <label class="sr-only" for="f-account">帳戶</label>
+    <select id="f-account" class="hidden h-11 min-w-0 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:w-40"><option value="">全部帳戶</option></select>
 </div>
 
 <div id="records-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>

@@ -1,7 +1,7 @@
 // 報表：範圍（我自己／指定某人／全部人合計）、統計卡片、子分類統計、主分類圓餅圖、趨勢長條圖、CSV、列印。只能看，不提供任何編輯入口。
 (function () {
   "use strict";
-  const { api, esc, money, pad, today, toast, chartColors: PIE_COLORS } = window.AMB;
+  const { api, esc, money, pad, today, toast, accountLabel, chartColors: PIE_COLORS } = window.AMB;
   const $ = (id) => document.getElementById(id);
   const TYPE_LABEL = { expense: "支出", income: "收入" };
 
@@ -37,7 +37,7 @@
   ];
 
   const init = quickRange("thisMonth");
-  const state = { scope: "me", userId: "", from: init.from, to: init.to, active: "thisMonth" };
+  const state = { scope: "me", userId: "", accountId: "", from: init.from, to: init.to, active: "thisMonth" };
   let pieChart = null;
   let trendChart = null;
 
@@ -53,6 +53,7 @@
   function params() {
     const p = new URLSearchParams({ scope: state.scope, from: state.from, to: state.to });
     if (state.scope === "user") p.set("userId", state.userId);
+    if (state.scope === "me" && state.accountId) p.set("accountId", state.accountId);
     return p;
   }
 
@@ -81,7 +82,7 @@
       const opt = $("scope-user").selectedOptions[0];
       return opt ? esc(opt.textContent) : "指定某人";
     }
-    return "我自己";
+    return r.account ? `我自己・${accountLabel(r.account)}` : "我自己";
   }
 
   let last = null;
@@ -179,6 +180,9 @@
       const users = await api("GET", "/api/users/options");
       $("scope-user").innerHTML =
         '<option value="">請選擇…</option>' + users.map((u) => `<option value="${u.id}">${esc(u.name)}${u.isActive ? "" : "（已停用）"}</option>`).join("");
+      // 帳戶選單含停用帳戶（C2）
+      const accounts = await api("GET", "/api/accounts");
+      $("scope-account").innerHTML = '<option value="">全部帳戶</option>' + accounts.map((a) => `<option value="${a.id}">${accountLabel(a)}</option>`).join("");
     } catch (err) {
       toast(err.message);
     }
@@ -188,10 +192,20 @@
   $("scope").addEventListener("change", (e) => {
     state.scope = e.target.value;
     $("scope-user").classList.toggle("hidden", state.scope !== "user");
+    // 切到別人或全部人：帳戶重設為「全部帳戶」並隱藏（C3）
+    $("scope-account").classList.toggle("hidden", state.scope !== "me");
+    if (state.scope !== "me") {
+      state.accountId = "";
+      $("scope-account").value = "";
+    }
     if (state.scope === "user" && !state.userId) {
       $("report-body").innerHTML = '<div class="py-16 text-center text-gray-400">請選擇要查看的人</div>';
       $("report-charts").classList.add("hidden");
     }
+    void load();
+  });
+  $("scope-account").addEventListener("change", (e) => {
+    state.accountId = e.target.value;
     void load();
   });
   $("scope-user").addEventListener("change", (e) => {
