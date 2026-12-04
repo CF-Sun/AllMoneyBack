@@ -72,22 +72,24 @@
   function rowHtml(r) {
     const income = r.type === "income";
     const src = r.source === "line" ? " · LINE" : r.source === "web_chat" ? " · 對話" : "";
-    return `<div class="record-row flex cursor-pointer items-center gap-3 rounded-lg bg-white px-4 py-3 shadow-sm transition hover:shadow" data-id="${r.id}">
-      <span class="h-2.5 w-2.5 shrink-0 rounded-full ${income ? "bg-green-500" : "bg-red-400"}" title="${TYPE_LABEL[r.type]}"></span>
+    const badge = (r.category ? r.category.name : r.method ? r.method.name : "").trim().charAt(0) || (income ? "收" : "支");
+    return `<div class="record-row flex cursor-pointer items-center gap-3 py-2.5 pl-4 pr-2 transition-colors hover:bg-gray-50 active:bg-gray-100" data-id="${r.id}" role="button" tabindex="0" aria-label="${esc(r.date)} ${esc(r.note || "無備註")} ${TYPE_LABEL[r.type]} ${money(r.amount)}">
+      <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${income ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}" aria-hidden="true">${esc(badge)}</span>
       <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-1.5">
-          ${r.category ? `<span class="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-600">${lookupLabel(r.category)}</span>` : ""}
-          <span class="truncate text-sm font-medium text-gray-800">${esc(r.note || "（無備註）")}</span>
-        </div>
-        <div class="text-xs text-gray-400">${lookupLabel(r.method)}${src} · <span class="text-gray-500">${ownerLabel(r.owner)}</span></div>
+        <div class="truncate text-[15px] font-medium text-gray-900">${esc(r.note || "（無備註）")}</div>
+        <div class="truncate text-xs text-gray-500">${r.category ? `${lookupLabel(r.category)} · ` : ""}${lookupLabel(r.method)}${src} · ${ownerLabel(r.owner)}</div>
       </div>
-      <div class="text-right font-semibold ${income ? "text-green-600" : "text-gray-900"}">${income ? "+" : "-"}${money(r.amount)}</div>
+      <div class="shrink-0 text-right text-[15px] font-semibold ${income ? "text-green-600" : "text-gray-900"}">${income ? "+" : "-"}${money(r.amount)}</div>
       ${
         r.canEdit
-          ? `<button type="button" class="delete-btn rounded-lg p-2 text-gray-300 transition hover:bg-red-50 hover:text-red-500" title="刪除" data-id="${r.id}">🗑</button>`
-          : '<span class="w-9"></span>'
+          ? `<button type="button" class="delete-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500" aria-label="刪除" data-id="${r.id}">${AMBIcon("trash", "h-[18px] w-[18px]")}</button>`
+          : '<span class="w-11 shrink-0"></span>'
       }
     </div>`;
+  }
+
+  function rowsCard(rows) {
+    return `<div class="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-surface shadow-sm">${rows.map(rowHtml).join("")}</div>`;
   }
 
   function sum(rows, type) {
@@ -98,13 +100,14 @@
     $("month-label").textContent = `${state.year} 年 ${state.month} 月`;
     document.querySelectorAll(".view-btn").forEach((b) => {
       const on = b.dataset.view === state.view;
-      b.className = `view-btn px-4 py-1.5 text-sm font-medium ${on ? "bg-green-600 text-white" : "text-gray-600 hover:bg-gray-50"}`;
+      b.className = `view-btn h-9 whitespace-nowrap rounded-full px-3.5 text-sm font-medium transition-colors ${on ? "bg-surface text-gray-900 shadow-sm dark:bg-gray-300" : "text-gray-500 hover:text-gray-700"}`;
+      b.setAttribute("aria-pressed", String(on));
     });
     const expense = sum(state.records, "expense");
     const income = sum(state.records, "income");
     $("month-total").innerHTML =
-      `<span class="text-gray-500">本月支出 </span><span class="font-bold text-red-500">${money(expense)}</span>` +
-      (income > 0 ? `<span class="ml-2 text-gray-500">收入 </span><span class="font-bold text-green-600">${money(income)}</span>` : "");
+      `<div class="rounded-xl bg-red-50 px-3 py-2.5"><div class="text-xs text-gray-600">本月支出</div><div class="mt-0.5 text-xl font-bold text-red-600">${money(expense)}</div></div>` +
+      `<div class="rounded-xl bg-green-50 px-3 py-2.5"><div class="text-xs text-gray-600">本月收入</div><div class="mt-0.5 text-xl font-bold text-green-700">${money(income)}</div></div>`;
 
     if (state.loading) {
       body.innerHTML = '<div class="py-16 text-center text-gray-400">載入中…</div>';
@@ -115,7 +118,10 @@
 
   function listHtml() {
     if (state.records.length === 0)
-      return '<div class="py-16 text-center text-gray-400">本月尚無紀錄，點右下角「+」新增，或用聊天框說「今天午餐現金120」</div>';
+      return `<div class="flex flex-col items-center px-6 py-16 text-center text-gray-500">
+        <span class="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-400">${AMBIcon("inbox", "h-7 w-7")}</span>
+        <p class="font-medium text-gray-700">本月尚無紀錄</p>
+        <p class="mt-1 text-sm">點右下角「+」新增，或用對話記帳說「今天午餐現金120」</p></div>`;
     const groups = new Map();
     for (const r of state.records) {
       if (!groups.has(r.date)) groups.set(r.date, []);
@@ -130,13 +136,13 @@
           const i = sum(rows, "income");
           const wd = WEEK[new Date(date + "T00:00:00").getDay()];
           return `<section>
-            <div class="mb-1.5 flex items-baseline justify-between px-1">
-              <h3 class="text-sm font-semibold text-gray-500">${date}（${wd}）</h3>
+            <div class="mb-1.5 flex items-baseline justify-between px-2">
+              <h3 class="text-[13px] font-semibold text-gray-500">${date}（${wd}）</h3>
               <span class="text-xs text-gray-400">小計 <span class="font-semibold text-red-500">-${money(e)}</span>${
                 i > 0 ? ` <span class="ml-1 font-semibold text-green-600">+${money(i)}</span>` : ""
               }</span>
             </div>
-            <div class="space-y-1.5">${rows.map(rowHtml).join("")}</div>
+            ${rowsCard(rows)}
           </section>`;
         })
         .join("") +
@@ -161,9 +167,9 @@
       const date = `${state.year}-${pad(state.month)}-${pad(d)}`;
       const info = byDay.get(date);
       const sel = state.selectedDay === date;
-      cells += `<button type="button" class="cal-day flex min-h-16 flex-col items-center rounded-lg border p-1 text-xs transition sm:min-h-20 ${
-        sel ? "border-green-600 bg-green-50" : info ? "border-gray-200 bg-white hover:border-green-300" : "border-transparent bg-white/60 hover:border-gray-200"
-      }" data-date="${date}">
+      cells += `<button type="button" class="cal-day flex min-h-16 flex-col items-center rounded-xl border p-1 text-xs transition-colors sm:min-h-20 ${
+        sel ? "border-green-600 bg-green-50" : info ? "border-gray-200 bg-surface hover:border-green-300" : "border-transparent bg-surface/60 hover:border-gray-200"
+      }" data-date="${date}" aria-pressed="${sel}">
         <span class="font-medium ${sel ? "text-green-700" : "text-gray-600"}">${d}</span>
         ${
           info
@@ -177,9 +183,9 @@
     let detail = "";
     if (state.selectedDay) {
       const rows = state.records.filter((r) => r.date === state.selectedDay);
-      detail = `<section class="rounded-xl bg-white p-4 shadow-sm">
-        <h3 class="mb-2 text-sm font-semibold text-gray-600">${state.selectedDay} 明細</h3>
-        ${rows.length === 0 ? '<p class="text-sm text-gray-400">這天沒有紀錄</p>' : `<div class="space-y-1.5">${rows.map(rowHtml).join("")}</div>`}
+      detail = `<section>
+        <h3 class="mb-1.5 px-2 text-[13px] font-semibold text-gray-500">${state.selectedDay} 明細</h3>
+        ${rows.length === 0 ? '<p class="rounded-2xl bg-surface p-4 text-sm text-gray-500 shadow-sm">這天沒有紀錄</p>' : rowsCard(rows)}
       </section>`;
     }
     return `<div class="space-y-4"><div>
@@ -228,43 +234,44 @@
     }
 
     const dis = readOnly ? "disabled" : "";
-    modalRoot.innerHTML = `<div class="modal fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center">
-      <form class="w-full max-w-md rounded-t-2xl bg-white p-6 shadow-xl sm:rounded-2xl" novalidate>
-        <h2 class="mb-1 text-lg font-bold">${readOnly ? "紀錄明細" : rec ? "編輯紀錄" : "新增紀錄"}</h2>
+    modalRoot.innerHTML = `<div class="modal scrim-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:px-4">
+      <form class="sheet-in sheet-pad max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-surface px-5 pt-3 shadow-xl sm:rounded-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="form-title" novalidate>
+        <div class="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 sm:hidden" aria-hidden="true"></div>
+        <h2 id="form-title" class="mb-1 text-lg font-bold">${readOnly ? "紀錄明細" : rec ? "編輯紀錄" : "新增紀錄"}</h2>
         ${rec ? `<p class="mb-4 text-xs text-gray-400">記錄人：${ownerLabel(rec.owner)}${readOnly ? "（只能檢視，不能修改別人的紀錄）" : ""}</p>` : '<div class="mb-4"></div>'}
         <div class="space-y-4">
           <div class="grid grid-cols-2 gap-3">
-            <div><label class="mb-1 block text-sm text-gray-600">日期</label>
-              <input type="date" name="date" value="${esc(f.date)}" required ${dis} class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-green-500 focus:outline-none" /></div>
-            <div><label class="mb-1 block text-sm text-gray-600">金額（元）</label>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600">日期</label>
+              <input type="date" name="date" value="${esc(f.date)}" required ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600">金額（元）</label>
               <input type="number" name="amount" inputmode="numeric" min="1" max="99999999" step="1" value="${esc(f.amount)}" placeholder="0" required ${dis}
-                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-right text-lg font-semibold focus:border-green-500 focus:outline-none" /></div>
+                class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-right text-lg font-semibold focus:border-green-500 focus:outline-none" /></div>
           </div>
-          <div><label class="mb-1 block text-sm text-gray-600">類型</label>
-            <div class="flex overflow-hidden rounded-lg border border-gray-300">
+          <div><label class="mb-1 block text-sm font-medium text-gray-600">類型</label>
+            <div class="flex gap-1 rounded-xl bg-gray-100 p-1" role="group" aria-label="類型">
               ${["expense", "income"]
                 .map(
                   (t) =>
-                    `<button type="button" data-type="${t}" ${dis} class="type-btn flex-1 py-2 text-sm font-medium ${
-                      f.type === t ? (t === "expense" ? "bg-red-500 text-white" : "bg-green-600 text-white") : "bg-white text-gray-600"
+                    `<button type="button" data-type="${t}" ${dis} aria-pressed="${f.type === t}" class="type-btn h-10 flex-1 rounded-lg text-sm font-semibold transition-colors ${
+                      f.type === t ? (t === "expense" ? "bg-red-500 text-white" : "bg-green-600 text-white") : "text-gray-600"
                     }">${TYPE_LABEL[t]}</button>`
                 )
                 .join("")}
             </div></div>
           <div class="grid grid-cols-2 gap-3">
-            <div><label class="mb-1 block text-sm text-gray-600">方式</label>
-              <select name="methodId" ${dis} class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 focus:border-green-500 focus:outline-none">${methodOptions()}</select></div>
-            <div><label class="mb-1 block text-sm text-gray-600">分類</label>
-              <select name="categoryId" ${dis} class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 focus:border-green-500 focus:outline-none">${categoryOptions()}</select></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600">方式</label>
+              <select name="methodId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${methodOptions()}</select></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600">分類</label>
+              <select name="categoryId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${categoryOptions()}</select></div>
           </div>
-          <div><label class="mb-1 block text-sm text-gray-600">備註</label>
+          <div><label class="mb-1 block text-sm font-medium text-gray-600">備註</label>
             <input type="text" name="note" maxlength="200" value="${esc(f.note)}" placeholder="如：午餐、電費" ${dis}
-              class="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-green-500 focus:outline-none" /></div>
+              class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
         </div>
         <p class="form-error mt-3 hidden text-sm text-red-600"></p>
         <div class="mt-6 flex gap-3">
-          <button type="button" class="cancel-btn flex-1 rounded-lg border border-gray-300 py-2.5 font-medium text-gray-600 hover:bg-gray-50">${readOnly ? "關閉" : "取消"}</button>
-          ${readOnly ? "" : '<button type="submit" class="save-btn flex-1 rounded-lg bg-green-600 py-2.5 font-medium text-white hover:bg-green-700 disabled:opacity-50">儲存</button>'}
+          <button type="button" class="cancel-btn h-12 flex-1 rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">${readOnly ? "關閉" : "取消"}</button>
+          ${readOnly ? "" : '<button type="submit" class="save-btn pressable h-12 flex-1 rounded-xl bg-green-600 font-semibold text-white hover:bg-green-700 disabled:opacity-50">儲存</button>'}
         </div>
       </form></div>`;
 
@@ -285,9 +292,10 @@
         f.categoryId = null;
         form.querySelectorAll(".type-btn").forEach((x) => {
           const on = x.dataset.type === f.type;
-          x.className = `type-btn flex-1 py-2 text-sm font-medium ${
-            on ? (x.dataset.type === "expense" ? "bg-red-500 text-white" : "bg-green-600 text-white") : "bg-white text-gray-600"
+          x.className = `type-btn h-10 flex-1 rounded-lg text-sm font-semibold transition-colors ${
+            on ? (x.dataset.type === "expense" ? "bg-red-500 text-white" : "bg-green-600 text-white") : "text-gray-600"
           }`;
+          x.setAttribute("aria-pressed", String(on));
         });
         form.methodId.innerHTML = methodOptions();
         form.categoryId.innerHTML = categoryOptions();
@@ -335,13 +343,13 @@
   }
 
   function confirmDelete(rec) {
-    modalRoot.innerHTML = `<div class="modal fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
-      <div class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
-        <h2 class="text-lg font-bold">確認刪除？</h2>
+    modalRoot.innerHTML = `<div class="modal scrim-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:px-4">
+      <div class="sheet-in sheet-pad w-full max-w-sm rounded-t-3xl bg-surface px-6 pt-6 shadow-xl sm:rounded-2xl" role="alertdialog" aria-modal="true" aria-labelledby="del-title">
+        <h2 id="del-title" class="text-lg font-bold">確認刪除？</h2>
         <p class="mt-2 text-sm text-gray-600">${esc(rec.date)} ${esc(rec.note || "（無備註）")} ${money(rec.amount)}<br />刪除後 30 天內可於「垃圾桶」復原。</p>
         <div class="mt-5 flex gap-3">
-          <button type="button" class="cancel-btn flex-1 rounded-lg border border-gray-300 py-2 text-gray-600 hover:bg-gray-50">取消</button>
-          <button type="button" class="ok-btn flex-1 rounded-lg bg-red-500 py-2 font-medium text-white hover:bg-red-600">刪除</button>
+          <button type="button" class="cancel-btn h-12 flex-1 rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">取消</button>
+          <button type="button" class="ok-btn pressable h-12 flex-1 rounded-xl bg-red-500 font-semibold text-white hover:bg-red-600">刪除</button>
         </div>
       </div></div>`;
     const modal = modalRoot.querySelector(".modal");
@@ -409,6 +417,12 @@
   });
 
   document.addEventListener("keydown", (e) => e.key === "Escape" && (modalRoot.innerHTML = ""));
+  body.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("record-row")) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
   window.addEventListener("amb:chat-done", () => void load());
 
   loadMeta()

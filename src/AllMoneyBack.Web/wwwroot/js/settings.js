@@ -33,5 +33,24 @@
   $("save-budget").addEventListener("click", () => save({ monthlyBudget: parseInt($("budget").value, 10) || 0 }));
   $("push-daily").addEventListener("change", (e) => save({ pushDaily: e.target.checked }));
   $("push-monthly").addEventListener("change", (e) => save({ pushMonthly: e.target.checked }));
+  // 外觀主題（存在這台裝置的瀏覽器，不送到伺服器）
+  function paintTheme() {
+    const cur = window.AMBTheme ? window.AMBTheme.get() : "system";
+    document.querySelectorAll(".theme-btn").forEach((b) => {
+      const on = b.dataset.themeValue === cur;
+      b.setAttribute("aria-checked", String(on));
+      b.className = `theme-btn flex h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-medium transition-colors ${
+        on ? "bg-surface text-gray-900 shadow-sm dark:bg-gray-300" : "text-gray-500 hover:text-gray-700"
+      }`;
+    });
+  }
+  document.querySelectorAll(".theme-btn").forEach((b) =>
+    b.addEventListener("click", () => {
+      window.AMBTheme?.set(b.dataset.themeValue);
+      paintTheme();
+    })
+  );
+  paintTheme();
+
   load().catch((err) => toast(err.message));
 })();

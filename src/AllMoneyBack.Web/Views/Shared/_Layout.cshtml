@@ -2,8 +2,19 @@
 @inject AllMoneyBack.Core.Time.AppTime Time
 @{
     var pageKey = ViewData["Page"] as string ?? "";
+    var title = ViewData["Title"] as string ?? "";
     var tokens = Antiforgery.GetAndStoreTokens(Context);
     var isAdmin = Model?.Role == UserRole.Admin;
+    var isAdminPage = pageKey is "AdminUsers" or "AdminLookups";
+    // 底部導覽列（手機）：只放 4 個主要頁面；管理頁從「設定」進入
+    var tabs = new List<(string Href, string Label, string Key, string Icon)>
+    {
+        ("/records", "紀錄", "Records", "receipt"),
+        ("/reports", "報表", "Reports", "chart"),
+        ("/trash", "垃圾桶", "Trash", "trash"),
+        ("/settings", "設定", "Settings", "settings"),
+    };
+    // 上方導覽（桌機）
     var links = new List<(string Href, string Label, string Key)>
     {
         ("/records", "帳務紀錄", "Records"),
@@ -22,35 +33,64 @@
 <head>
     <partial name="_Head" />
     <meta name="csrf-token" content="@tokens.RequestToken" />
-    <title>@ViewData["Title"] - AllMoneyBack 記帳</title>
+    <title>@title - AllMoneyBack 記帳</title>
 </head>
-<body class="min-h-screen bg-gray-50 text-gray-900" data-page="@pageKey" data-me="@Model?.Id" data-admin="@(isAdmin ? "1" : "0")" data-today="@AllMoneyBack.Core.Time.DateRange.Fmt(Time.Today)">
-    <header class="no-print sticky top-0 z-40 border-b border-gray-200 bg-white/90 backdrop-blur">
-        <div class="mx-auto flex max-w-5xl items-center gap-1 px-4 py-2">
-            <a href="/records" class="mr-3 flex items-center gap-1 text-lg font-bold text-green-600">
-                <span>💰</span><span class="hidden sm:inline">AllMoneyBack</span>
+<body class="min-h-dvh bg-canvas text-gray-900 antialiased" data-page="@pageKey" data-me="@Model?.Id" data-admin="@(isAdmin ? "1" : "0")" data-today="@AllMoneyBack.Core.Time.DateRange.Fmt(Time.Today)">
+    <header class="app-bar no-print sticky top-0 z-40 border-b border-gray-200/70 bg-surface/85 backdrop-blur-md">
+        <div class="mx-auto flex h-14 max-w-5xl items-center gap-1 px-2 md:px-4">
+            @if (isAdminPage)
+            {
+                <a href="/settings" class="flex h-11 w-11 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 md:hidden" aria-label="返回設定">@Icons.Svg("arrow-left")</a>
+            }
+            else
+            {
+                <a href="/records" class="flex h-11 w-11 items-center justify-center md:hidden" aria-label="AllMoneyBack 首頁">
+                    <img src="/icon.svg" alt="" width="30" height="30" class="h-[30px] w-[30px] rounded-lg" />
+                </a>
+            }
+            <h1 class="flex-1 truncate text-[17px] font-semibold md:hidden">@title</h1>
+
+            <a href="/records" class="mr-3 hidden items-center gap-2 text-lg font-bold text-green-600 md:flex">
+                <img src="/icon.svg" alt="" width="28" height="28" class="h-7 w-7 rounded-lg" /><span>AllMoneyBack</span>
             </a>
-            <nav class="flex flex-1 gap-1 overflow-x-auto">
+            <nav class="hidden flex-1 gap-1 md:flex" aria-label="主要導覽">
                 @foreach (var l in links)
                 {
-                    <a href="@l.Href" class="whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition @(l.Key == pageKey ? "bg-green-600 text-white" : "text-gray-600 hover:bg-gray-100")">@l.Label</a>
+                    <a href="@l.Href" @(l.Key == pageKey ? "aria-current=page" : "") class="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition @(l.Key == pageKey ? "bg-green-600 text-white" : "text-gray-600 hover:bg-gray-100")">@l.Label</a>
                 }
             </nav>
+
+            <button type="button" data-chat-toggle class="flex h-11 w-11 items-center justify-center rounded-full text-gray-700 hover:bg-gray-100 md:hidden" aria-label="對話記帳">@Icons.Svg("chat")</button>
+
             <span class="hidden whitespace-nowrap text-sm text-gray-500 md:inline">@Model?.DisplayName</span>
-            <form method="post" action="/auth/logout" class="inline">
+            <form method="post" action="/auth/logout" class="hidden md:inline">
                 <input type="hidden" name="__RequestVerificationToken" value="@tokens.RequestToken" />
-                <button type="submit" class="whitespace-nowrap rounded-lg px-3 py-1.5 text-sm text-gray-500 hover:bg-gray-100">登出</button>
+                <button type="submit" class="whitespace-nowrap rounded-lg px-3 py-2 text-sm text-gray-500 hover:bg-gray-100">登出</button>
             </form>
         </div>
     </header>
 
-    <main class="mx-auto max-w-5xl px-4 py-4 pb-32">
+    <main class="main-pad mx-auto max-w-5xl px-4 pt-4">
         @RenderBody()
     </main>
 
-    <partial name="_Chat" />
-    <div id="toast" class="fixed bottom-24 left-1/2 z-[60] hidden -translate-x-1/2 rounded-full bg-gray-900 px-4 py-2 text-sm text-white shadow-lg"></div>
+    <nav class="tab-bar no-print fixed inset-x-0 bottom-0 z-40 border-t border-gray-200/70 bg-surface/90 backdrop-blur-md md:hidden" aria-label="主要導覽">
+        <div class="mx-auto grid max-w-md grid-cols-4">
+            @foreach (var t in tabs)
+            {
+                var on = t.Key == pageKey || (t.Key == "Settings" && isAdminPage);
+                <a href="@t.Href" @(on ? "aria-current=page" : "") class="tab-item pressable flex h-16 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-gray-500">
+                    <span class="tab-icon flex h-8 w-14 items-center justify-center rounded-full transition-colors">@Icons.Svg(t.Icon, "h-[22px] w-[22px]")</span>
+                    <span>@t.Label</span>
+                </a>
+            }
+        </div>
+    </nav>
 
+    <partial name="_Chat" />
+    <div id="toast" role="status" aria-live="polite" class="toast-pos fixed left-1/2 z-[60] hidden -translate-x-1/2 rounded-full bg-gray-900 px-4 py-2.5 text-sm font-medium text-gray-50 shadow-lg"></div>
+
+    <script src="/js/icons.js" asp-append-version="true"></script>
     <script src="/js/app.js" asp-append-version="true"></script>
     <script src="/js/chat.js" asp-append-version="true"></script>
     @RenderSection("Scripts", required: false)
