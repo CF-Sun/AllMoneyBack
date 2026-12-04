@@ -5,6 +5,8 @@
 - 依據：[`docs/prd/AllMoneyBack-改版PM需求交付清單.md`](../prd/AllMoneyBack-改版PM需求交付清單.md)（US-01～US-15）、現行系統原始碼（`prisma/schema.prisma`、`lib/**`、`app/api/**`）與《記帳網站計畫規格書.md》v1.0
 - 目標架構：ASP.NET Core MVC（.NET 10, C#）+ PostgreSQL 16，部署於 GCP
 
+> 2026-12-04 增補：首頁儀表板、主／子分類、管理員角色（US-16～US-26）見 [`AllMoneyBack-首頁儀表板與主子分類SA規格書.md`](AllMoneyBack-首頁儀表板與主子分類SA規格書.md)。本文件 4.2 的 `txn_method`／`txn_category`、5.2 權限矩陣、5.3 表單、5.5 維護、5.6 報表與 6.2 端點清單中的相關列，以該文件為準。
+
 ---
 
 ## 0. 摘要
