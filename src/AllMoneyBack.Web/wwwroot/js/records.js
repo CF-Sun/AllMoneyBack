@@ -11,10 +11,10 @@
     month: tm,
     view: "list",
     owner: "",
-    method: "",
-    category: "",
+    main: "",
+    sub: "",
     records: [],
-    lookups: { methods: [], categories: [] },
+    tree: [], // 主／子分類樹（含停用）：[{ id, type, name, sortOrder, isActive, subs: [...] }]
     users: [],
     selectedDay: null,
     loading: true,
@@ -36,19 +36,31 @@
     return { from: `${state.year}-${pad(state.month)}-01`, to: `${state.year}-${pad(state.month)}-${pad(last)}` };
   }
 
+  async function loadTree() {
+    state.tree = await api("GET", "/api/categories?includeInactive=true");
+  }
+
   async function loadMeta() {
-    const [lookups, users] = await Promise.all([api("GET", "/api/lookups?includeInactive=true"), api("GET", "/api/users/options")]);
-    state.lookups = lookups;
+    const [, users] = await Promise.all([loadTree(), api("GET", "/api/users/options")]);
     state.users = users;
     $("f-owner").innerHTML =
       '<option value="">全部人</option>' + users.map((u) => `<option value="${u.id}">${esc(u.name)}${u.isActive ? "" : "（已停用）"}</option>`).join("");
-    $("f-method").innerHTML =
-      '<option value="">全部方式</option>' +
-      lookups.methods.map((m) => `<option value="${m.id}">${TYPE_LABEL[m.type]}・${lookupLabel(m)}</option>`).join("");
-    $("f-category").innerHTML =
-      '<option value="">全部分類</option>' +
-      lookups.categories.map((c) => `<option value="${c.id}">${TYPE_LABEL[c.type]}・${lookupLabel(c)}</option>`).join("") +
-      '<option value="none">未分類</option>';
+    $("f-main").innerHTML =
+      '<option value="">全部主分類</option>' +
+      state.tree.map((m) => `<option value="${m.id}">${TYPE_LABEL[m.type]}・${lookupLabel(m)}</option>`).join("");
+    renderSubFilter();
+  }
+
+  // 子分類篩選依主分類連動：選了主分類只列它底下的子分類＋「未選子分類」；沒選主分類列全部（不能選「未選子分類」）
+  function renderSubFilter() {
+    const main = state.tree.find((m) => String(m.id) === state.main);
+    const subs = main
+      ? main.subs.map((x) => `<option value="${x.id}">${lookupLabel(x)}</option>`).join("") + '<option value="none">未選子分類</option>'
+      : state.tree
+          .flatMap((m) => m.subs.map((x) => `<option value="${x.id}">${TYPE_LABEL[m.type]}・${esc(m.name)}／${lookupLabel(x)}</option>`))
+          .join("");
+    $("f-sub").innerHTML = '<option value="">全部子分類</option>' + subs;
+    $("f-sub").value = state.sub;
   }
 
   async function load() {
@@ -57,8 +69,8 @@
     const { from, to } = range();
     const p = new URLSearchParams({ from, to });
     if (state.owner) p.set("ownerId", state.owner);
-    if (state.method) p.set("methodId", state.method);
-    if (state.category) p.set("categoryId", state.category);
+    if (state.main) p.set("mainCategoryId", state.main);
+    if (state.sub) p.set("subCategoryId", state.sub);
     try {
       const data = await api("GET", `/api/records?${p}`);
       state.records = data.items;
@@ -72,12 +84,12 @@
   function rowHtml(r) {
     const income = r.type === "income";
     const src = r.source === "line" ? " · LINE" : r.source === "web_chat" ? " · 對話" : "";
-    const badge = (r.category ? r.category.name : r.method ? r.method.name : "").trim().charAt(0) || (income ? "收" : "支");
+    const badge = (r.subCategory ? r.subCategory.name : r.mainCategory ? r.mainCategory.name : "").trim().charAt(0) || (income ? "收" : "支");
     return `<div class="record-row flex cursor-pointer items-center gap-3 py-2.5 pl-4 pr-2 transition-colors hover:bg-gray-50 active:bg-gray-100" data-id="${r.id}" role="button" tabindex="0" aria-label="${esc(r.date)} ${esc(r.note || "無備註")} ${TYPE_LABEL[r.type]} ${money(r.amount)}">
       <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${income ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}" aria-hidden="true">${esc(badge)}</span>
       <div class="min-w-0 flex-1">
         <div class="truncate text-[15px] font-medium text-gray-900">${esc(r.note || "（無備註）")}</div>
-        <div class="truncate text-xs text-gray-500">${r.category ? `${lookupLabel(r.category)} · ` : ""}${lookupLabel(r.method)}${src} · ${ownerLabel(r.owner)}</div>
+        <div class="truncate text-xs text-gray-500">${lookupLabel(r.mainCategory)}${r.subCategory ? `／${lookupLabel(r.subCategory)}` : ""}${src} · ${ownerLabel(r.owner)}</div>
       </div>
       <div class="shrink-0 text-right text-[15px] font-semibold ${income ? "text-green-600" : "text-gray-900"}">${income ? "+" : "-"}${money(r.amount)}</div>
       ${
@@ -121,7 +133,7 @@
       return `<div class="flex flex-col items-center px-6 py-16 text-center text-gray-500">
         <span class="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-400">${AMBIcon("inbox", "h-7 w-7")}</span>
         <p class="font-medium text-gray-700">本月尚無紀錄</p>
-        <p class="mt-1 text-sm">點右下角「+」新增，或用對話記帳說「今天午餐現金120」</p></div>`;
+        <p class="mt-1 text-sm">點右下角「+」新增，或用對話記帳說「今天午餐120」</p></div>`;
     const groups = new Map();
     for (const r of state.records) {
       if (!groups.has(r.date)) groups.set(r.date, []);
@@ -195,42 +207,55 @@
   }
 
   // ===== 表單 =====
-  function options(list, type, currentId) {
-    // 只列該類型啟用中的項目；編輯舊紀錄時，若原值已停用，仍以「名稱（已停用）」顯示並保持選取
-    return list
-      .filter((x) => x.type === type && (x.isActive || x.id === currentId))
+  function mainsOf(type, keepId) {
+    // 只列該形式啟用中的主分類；編輯舊紀錄時，原值已停用仍以「名稱（已停用）」顯示並保持選取（D21、X9）
+    return state.tree
+      .filter((m) => m.type === type && (m.isActive || m.id === keepId))
       .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   }
 
   function openForm(rec) {
     const readOnly = rec && !rec.canEdit;
-    const idemKey = rec ? null : uuid(); // [新增] 開表單時產生，儲存失敗重試沿用同一個 key
+    const idemKey = rec ? null : uuid(); // 開表單時產生，儲存失敗重試沿用同一個 key
     const f = {
       date: rec ? rec.date : today(),
       amount: rec ? String(rec.amount) : "",
       type: rec ? rec.type : "expense",
-      methodId: rec ? rec.method.id : null,
-      categoryId: rec && rec.category ? rec.category.id : null,
+      mainId: rec ? rec.mainCategory.id : null,
+      subId: rec && rec.subCategory ? rec.subCategory.id : null,
       note: rec ? rec.note || "" : "",
     };
-    const original = { type: f.type, methodId: f.methodId, categoryId: f.categoryId };
-    if (!rec) f.methodId = options(state.lookups.methods, f.type, null)[0]?.id ?? null;
+    const original = { type: f.type, mainId: f.mainId, sub: rec ? rec.subCategory : null };
+    if (!rec) f.mainId = mainsOf(f.type, null)[0]?.id ?? null;
 
-    function methodOptions() {
-      const keep = f.type === original.type ? original.methodId : null;
-      return options(state.lookups.methods, f.type, keep)
-        .map((m) => `<option value="${m.id}" ${m.id === f.methodId ? "selected" : ""}>${lookupLabel(m)}</option>`)
+    function mainOptions() {
+      const keep = f.type === original.type ? original.mainId : null;
+      return mainsOf(f.type, keep)
+        .map((m) => `<option value="${m.id}" ${m.id === f.mainId ? "selected" : ""}>${lookupLabel(m)}</option>`)
         .join("");
     }
 
-    function categoryOptions() {
-      const keep = f.type === original.type ? original.categoryId : null;
+    // 子分類：只列「本身啟用且主分類啟用」的；原值（同一主分類）即使停用也保留（X10）；沒有可選項目時停用欄位並顯示「無子分類」（X11）
+    function subChoices() {
+      const main = state.tree.find((m) => m.id === f.mainId);
+      const list = main && main.isActive ? main.subs.filter((x) => x.isActive).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id) : [];
+      const keep = original.sub && f.mainId === original.mainId && !list.some((x) => x.id === original.sub.id) ? original.sub : null;
+      return keep ? [keep, ...list] : list;
+    }
+
+    function subOptions() {
+      const list = subChoices();
+      if (list.length === 0) return '<option value="">無子分類</option>';
       return (
-        `<option value="" ${f.categoryId == null ? "selected" : ""}>未分類</option>` +
-        options(state.lookups.categories, f.type, keep)
-          .map((c) => `<option value="${c.id}" ${c.id === f.categoryId ? "selected" : ""}>${lookupLabel(c)}</option>`)
-          .join("")
+        `<option value="" ${f.subId == null ? "selected" : ""}>不選</option>` +
+        list.map((x) => `<option value="${x.id}" ${x.id === f.subId ? "selected" : ""}>${lookupLabel(x)}</option>`).join("")
       );
+    }
+
+    function refreshSelects() {
+      form.mainCategoryId.innerHTML = mainOptions();
+      form.subCategoryId.innerHTML = subOptions();
+      form.subCategoryId.disabled = subChoices().length === 0;
     }
 
     const dis = readOnly ? "disabled" : "";
@@ -247,8 +272,8 @@
               <input type="number" name="amount" inputmode="numeric" min="1" max="99999999" step="1" value="${esc(f.amount)}" placeholder="0" required ${dis}
                 class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-right text-lg font-semibold focus:border-green-500 focus:outline-none" /></div>
           </div>
-          <div><label class="mb-1 block text-sm font-medium text-gray-600">類型</label>
-            <div class="flex gap-1 rounded-xl bg-gray-100 p-1" role="group" aria-label="類型">
+          <div><label class="mb-1 block text-sm font-medium text-gray-600">形式</label>
+            <div class="flex gap-1 rounded-xl bg-gray-100 p-1" role="group" aria-label="形式">
               ${["expense", "income"]
                 .map(
                   (t) =>
@@ -259,10 +284,10 @@
                 .join("")}
             </div></div>
           <div class="grid grid-cols-2 gap-3">
-            <div><label class="mb-1 block text-sm font-medium text-gray-600">方式</label>
-              <select name="methodId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${methodOptions()}</select></div>
-            <div><label class="mb-1 block text-sm font-medium text-gray-600">分類</label>
-              <select name="categoryId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${categoryOptions()}</select></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600">主分類</label>
+              <select name="mainCategoryId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${mainOptions()}</select></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600">子分類</label>
+              <select name="subCategoryId" ${dis || (subChoices().length === 0 ? "disabled" : "")} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none disabled:text-gray-400">${subOptions()}</select></div>
           </div>
           <div><label class="mb-1 block text-sm font-medium text-gray-600">備註</label>
             <input type="text" name="note" maxlength="200" value="${esc(f.note)}" placeholder="如：午餐、電費" ${dis}
@@ -287,9 +312,9 @@
       b.addEventListener("click", () => {
         if (f.type === b.dataset.type) return;
         f.type = b.dataset.type;
-        // 切換類型時清空方式與分類，並帶入該類型的第一個方式
-        f.methodId = options(state.lookups.methods, f.type, null)[0]?.id ?? null;
-        f.categoryId = null;
+        // 換形式時主分類與子分類都清空，並帶入該形式的第一個主分類（C5）
+        f.mainId = mainsOf(f.type, null)[0]?.id ?? null;
+        f.subId = null;
         form.querySelectorAll(".type-btn").forEach((x) => {
           const on = x.dataset.type === f.type;
           x.className = `type-btn h-10 flex-1 rounded-lg text-sm font-semibold transition-colors ${
@@ -297,10 +322,18 @@
           }`;
           x.setAttribute("aria-pressed", String(on));
         });
-        form.methodId.innerHTML = methodOptions();
-        form.categoryId.innerHTML = categoryOptions();
+        refreshSelects();
       })
     );
+
+    // 換主分類時子分類清空（C5）
+    form.mainCategoryId.addEventListener("change", () => {
+      f.mainId = Number(form.mainCategoryId.value) || null;
+      f.subId = null;
+      form.subCategoryId.innerHTML = subOptions();
+      form.subCategoryId.disabled = subChoices().length === 0;
+    });
+    form.subCategoryId.addEventListener("change", () => (f.subId = Number(form.subCategoryId.value) || null));
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -311,8 +344,8 @@
         errEl.classList.remove("hidden");
         return;
       }
-      if (!form.methodId.value) {
-        errEl.textContent = "請選擇方式（若清單是空的，請主管理員先到「方式與分類」新增）";
+      if (!form.mainCategoryId.value) {
+        errEl.textContent = "請選擇主分類（若清單是空的，請管理員先到「分類維護」新增）";
         errEl.classList.remove("hidden");
         return;
       }
@@ -320,8 +353,8 @@
         date: form.date.value,
         amount,
         type: f.type,
-        methodId: Number(form.methodId.value),
-        categoryId: form.categoryId.value ? Number(form.categoryId.value) : null,
+        mainCategoryId: Number(form.mainCategoryId.value),
+        subCategoryId: form.subCategoryId.value ? Number(form.subCategoryId.value) : null,
         note: form.note.value.trim() || null,
       };
       const btn = form.querySelector(".save-btn");
@@ -335,6 +368,14 @@
         void load();
       } catch (err) {
         errEl.textContent = err.message;
+        if (err.code === "LOOKUP_INACTIVE_OR_TYPE_MISMATCH" || err.code === "SUBCATEGORY_MISMATCH") {
+          // 表單開著時分類被停用或改動（X12）：重新載入分類樹讓使用者重選
+          errEl.textContent = "主分類或子分類已停用或已變更，請重新選擇";
+          await loadTree().catch(() => {});
+          if (!state.tree.some((m) => m.id === f.mainId)) f.mainId = mainsOf(f.type, null)[0]?.id ?? null;
+          if (!subChoices().some((x) => x.id === f.subId)) f.subId = null;
+          refreshSelects();
+        }
         errEl.classList.remove("hidden");
         btn.disabled = false;
         btn.textContent = "儲存";
@@ -391,8 +432,13 @@
     })
   );
   $("f-owner").addEventListener("change", (e) => ((state.owner = e.target.value), load()));
-  $("f-method").addEventListener("change", (e) => ((state.method = e.target.value), load()));
-  $("f-category").addEventListener("change", (e) => ((state.category = e.target.value), load()));
+  $("f-main").addEventListener("change", (e) => {
+    state.main = e.target.value;
+    state.sub = "";
+    renderSubFilter();
+    void load();
+  });
+  $("f-sub").addEventListener("change", (e) => ((state.sub = e.target.value), load()));
   $("add-btn").addEventListener("click", () => openForm(null));
 
   body.addEventListener("click", (e) => {

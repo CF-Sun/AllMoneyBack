@@ -15,10 +15,11 @@ public class RecordRequest
     [Required(ErrorMessage = "必填")]
     public string? Type { get; set; }
 
-    [Required(ErrorMessage = "必填")]
-    public int? MethodId { get; set; }
+    /// <summary>主分類（必填，US-21）；舊欄位 methodId／categoryId 已移除，送了也忽略</summary>
+    [Required(ErrorMessage = "請選擇主分類")]
+    public int? MainCategoryId { get; set; }
 
-    public int? CategoryId { get; set; }
+    public int? SubCategoryId { get; set; }
 
     [StringLength(200, ErrorMessage = "最多 200 字")]
     public string? Note { get; set; }
@@ -43,20 +44,33 @@ public class ChatRequest
     public string? Message { get; set; }
 }
 
-public class LookupNameRequest
+public class CategoryNameRequest
 {
     public string? Type { get; set; }
     public string? Name { get; set; }
 }
 
-public class LookupActiveRequest
+public class SubCategoryCreateRequest
+{
+    [Required(ErrorMessage = "必填")]
+    public int? MainCategoryId { get; set; }
+
+    public string? Name { get; set; }
+}
+
+public class CategoryActiveRequest
 {
     [Required(ErrorMessage = "必填")]
     public bool? IsActive { get; set; }
 }
 
-public class LookupOrderRequest
+public class CategoryOrderRequest
 {
     [Required(ErrorMessage = "必填")]
     public List<int>? Ids { get; set; }
+}
+
+public class RoleRequest
+{
+    public string? Role { get; set; }
 }

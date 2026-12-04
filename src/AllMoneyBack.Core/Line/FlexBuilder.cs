@@ -4,7 +4,7 @@ using AllMoneyBack.Core.Services;
 
 namespace AllMoneyBack.Core.Line;
 
-/// <summary>記帳確認 Flex 卡片（照搬現行，「付款」改為「方式」，US-12）</summary>
+/// <summary>記帳確認 Flex 卡片：日期、形式、主分類、子分類（有才列）、備註（T7）</summary>
 public static class FlexBuilder
 {
     public static string Money(long n) => "$" + n.ToString("#,0", CultureInfo.InvariantCulture);
@@ -16,10 +16,10 @@ public static class FlexBuilder
         var rows = new JsonArray
         {
             Row("日期", r.Date),
-            Row("方式", r.Method.Name),
-            Row("類型", income ? "收入" : "支出"),
+            Row("形式", income ? "收入" : "支出"),
+            Row("主分類", r.MainCategory.Name),
         };
-        if (r.Category is not null) rows.Add(Row("分類", r.Category.Name));
+        if (r.SubCategory is not null) rows.Add(Row("子分類", r.SubCategory.Name));
         if (!string.IsNullOrEmpty(r.Note)) rows.Add(Row("備註", r.Note));
 
         var alt = $"{title} {r.Date} {amountText} {r.Note ?? ""}".Trim();

@@ -24,11 +24,34 @@ public class MigrationPlannerTests
             Assert.That(plan.Errors, Is.Empty);
             Assert.That(plan.Records, Has.Count.EqualTo(2));
             Assert.That(plan.Records[0].TxnType, Is.EqualTo(2));
-            Assert.That(plan.Records[0].MethodName, Is.EqualTo("現金"));
-            Assert.That(plan.Records[1].MethodName, Is.EqualTo("轉帳"));
-            Assert.That(plan.Records[1].CategoryName, Is.Null);
+            Assert.That(plan.Records[0].MainName, Is.EqualTo("現金"));
+            Assert.That(plan.Records[0].SubName, Is.EqualTo("泌乳"));
+            Assert.That(plan.Records[1].MainName, Is.EqualTo("轉帳"));
+            Assert.That(plan.Records[1].SubName, Is.Null);
             Assert.That(plan.Records[0].CreatedAt, Is.EqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1792807769424L)));
         });
+    }
+
+    [Test]
+    public void CategoryTree_UsedCombosBecomeSubs_UnusedSeedGoesUnderFirstMain()
+    {
+        var plan = MigrationPlanner.Build(
+        [
+            Rec(),
+            Rec(id: "6f1c2c1e-1111-4222-8333-944455556667", method: "transfer", type: "income", category: "泌乳"),
+            Rec(id: "6f1c2c1e-1111-4222-8333-944455556668", method: "transfer", type: "expense", category: "臨托"),
+            Rec(id: "6f1c2c1e-1111-4222-8333-944455556669", method: "cash", type: "expense", category: null),
+        ], new Dictionary<string, string>(), Now, "2026-12");
+        var tree = CategoryTreePlanner.Plan(plan.Records, MigrationPlanner.SeedMainCategories(), MigrationPlanner.SeedSubCategoryNames());
+        var firstExpenseMain = MigrationPlanner.SeedMainCategories().Where(m => m.Type == 1).OrderBy(m => m.Sort).First().Name;
+        var firstIncomeMain = MigrationPlanner.SeedMainCategories().Where(m => m.Type == 2).OrderBy(m => m.Sort).First().Name;
+
+        Assert.That(tree.Subs.Select(x => $"{x.Type}:{x.MainName}/{x.Name}"), Is.EquivalentTo(new[]
+        {
+            "2:現金/泌乳", "2:轉帳/泌乳", "1:轉帳/臨托",
+            $"1:{firstExpenseMain}/泌乳", $"2:{firstIncomeMain}/臨托",
+        }));
+        Assert.That(tree.RecordCategories, Is.EqualTo(new (string, string?)[] { ("現金", "泌乳"), ("轉帳", "泌乳"), ("轉帳", "臨托"), ("現金", null) }));
     }
 
     [TestCase("not-a-uuid", "2026-11-01", 100, "cash", "income", "泌乳", "web_chat", "uuid")]
@@ -186,7 +209,7 @@ public class MigrationRunnerTests
             Assert.That(report.MigratedRows, Is.EqualTo(4));
             Assert.That(report.Diffs, Is.Empty);
             Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record"), Is.EqualTo(0));
-            Assert.That(await ScalarAsync("SELECT count(*) FROM txn_method"), Is.EqualTo(0));
+            Assert.That(await ScalarAsync("SELECT count(*) FROM txn_main_category"), Is.EqualTo(0));
         });
     }
 
@@ -205,13 +228,14 @@ public class MigrationRunnerTests
             Assert.That(await ScalarAsync("SELECT sum(amount) FROM ledger_record WHERE deleted_at IS NULL AND txn_type = 2"), Is.EqualTo(2000));
             Assert.That(await ScalarAsync("SELECT sum(amount) FROM ledger_record WHERE deleted_at IS NULL AND txn_type = 1"), Is.EqualTo(150));
             Assert.That(await ScalarAsync("SELECT count(DISTINCT owner_user_id) FROM ledger_record"), Is.EqualTo(1));
-            Assert.That(await ScalarAsync("SELECT count(*) FROM txn_method"), Is.EqualTo(4));
-            Assert.That(await ScalarAsync("SELECT count(*) FROM txn_category"), Is.EqualTo(4));
+            Assert.That(await ScalarAsync("SELECT count(*) FROM txn_main_category"), Is.EqualTo(4));
+            Assert.That(await ScalarAsync("SELECT count(*) FROM txn_sub_category"), Is.EqualTo(4), "收入 現金/泌乳、現金/臨托；支出 現金/臨托；沒用到的支出「泌乳」掛排序第一的主分類");
             Assert.That(await ScalarAsync("SELECT monthly_budget FROM user_setting"), Is.EqualTo(20000));
             Assert.That(await ScalarAsync("SELECT count(*) FROM user_setting WHERE push_daily = false AND push_monthly = true"), Is.EqualTo(1));
-            Assert.That(await ScalarAsync("SELECT count(*) FROM audit_log WHERE source = 'MIGRATION'"), Is.EqualTo(1));
-            // 方式／分類與收支類型一致（複合 FK）
-            Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record r JOIN txn_method m ON m.id = r.method_id AND m.txn_type = r.txn_type"), Is.EqualTo(4));
+            Assert.That(await ScalarAsync("SELECT count(*) FROM audit_log WHERE source = 'MIGRATION' AND action <> 'CATEGORY_TREE_CONVERT'"), Is.EqualTo(1), "V003 在空資料庫也會留一筆轉換摘要，不算在搬遷程式內");
+            // 主分類與形式一致、子分類屬於該主分類（複合 FK）
+            Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record r JOIN txn_main_category m ON m.id = r.main_category_id AND m.txn_type = r.txn_type"), Is.EqualTo(4));
+            Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record r JOIN txn_sub_category s ON s.id = r.sub_category_id AND s.main_category_id = r.main_category_id"), Is.EqualTo(3));
         });
 
         var rerun = await Runner(false).RunAsync();

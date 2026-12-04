@@ -7,6 +7,10 @@ namespace AllMoneyBack.Core.Data;
 public static class DbErrors
 {
     public const string UniqueViolation = "23505";
+    public const string ForeignKeyViolation = "23503";
 
     public static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is DbException { SqlState: UniqueViolation };
+
+    /// <summary>[新增] 外鍵違反（並發刪除主／子分類，SA 7）</summary>
+    public static bool IsForeignKeyViolation(DbUpdateException ex) => ex.InnerException is DbException { SqlState: ForeignKeyViolation };
 }

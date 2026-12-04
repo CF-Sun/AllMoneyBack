@@ -2,18 +2,37 @@ using System.Text.Json;
 
 namespace AllMoneyBack.Core.Domain;
 
-/// <summary>收支類型（DB：1 支出、2 收入；API：expense / income）</summary>
+/// <summary>形式（DB：1 支出、2 收入；API：expense / income）</summary>
 public enum TxnType : short
 {
     Expense = 1,
     Income = 2,
 }
 
-/// <summary>角色：1 主管理員、2 一般使用者</summary>
+/// <summary>角色：1 主管理員、2 一般使用者、3 管理員（D18）</summary>
 public enum UserRole : short
 {
-    Admin = 1,
+    Owner = 1,
     User = 2,
+    Manager = 3,
+}
+
+public static class UserRoles
+{
+    /// <summary>API 字串：owner／manager／user</summary>
+    public static string ToApi(this UserRole r) => r switch
+    {
+        UserRole.Owner => "owner",
+        UserRole.Manager => "manager",
+        _ => "user",
+    };
+
+    public static string ToLabel(this UserRole r) => r switch
+    {
+        UserRole.Owner => "主管理員",
+        UserRole.Manager => "管理員",
+        _ => "一般使用者",
+    };
 }
 
 /// <summary>帳號狀態：0 待開通、1 已開通、2 已停用、3 已拒絕</summary>
@@ -73,12 +92,16 @@ public class AppUser
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
-    public bool IsAdmin => Role == UserRole.Admin && Status == UserStatus.Active;
+    public bool IsOwner => Role == UserRole.Owner && Status == UserStatus.Active;
+
+    /// <summary>可維護主／子分類：已開通的主管理員或管理員（US-26）</summary>
+    public bool CanManageCategories => Status == UserStatus.Active && Role is UserRole.Owner or UserRole.Manager;
+
     public bool IsActive => Status == UserStatus.Active;
 }
 
-/// <summary>方式與分類共用欄位（兩張表結構相同）</summary>
-public abstract class LookupItem
+/// <summary>主分類（txn_main_category，原 txn_method）。形式建立後不可改</summary>
+public class MainCategory
 {
     public int Id { get; set; }
     public TxnType TxnType { get; set; }
@@ -91,11 +114,21 @@ public abstract class LookupItem
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-/// <summary>方式（txn_method）</summary>
-public class TxnMethod : LookupItem;
+/// <summary>子分類（txn_sub_category）。形式由所屬主分類決定（D19），所屬主分類建立後不可改</summary>
+public class SubCategory
+{
+    public int Id { get; set; }
+    public int MainCategoryId { get; set; }
+    public string Name { get; set; } = "";
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+    public long? CreatedBy { get; set; }
+    public long? UpdatedBy { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 
-/// <summary>分類（txn_category）</summary>
-public class TxnCategory : LookupItem;
+    public MainCategory? MainCategory { get; set; }
+}
 
 public class LedgerRecord
 {
@@ -104,8 +137,8 @@ public class LedgerRecord
     public DateOnly RecordDate { get; set; }
     public int Amount { get; set; }
     public TxnType TxnType { get; set; } = TxnType.Expense;
-    public int MethodId { get; set; }
-    public int? CategoryId { get; set; }
+    public int MainCategoryId { get; set; }
+    public int? SubCategoryId { get; set; }
     public string? Note { get; set; }
     public string Source { get; set; } = RecordSources.WebForm;
 
@@ -120,8 +153,8 @@ public class LedgerRecord
     public uint Version { get; set; }
 
     public AppUser? Owner { get; set; }
-    public TxnMethod? Method { get; set; }
-    public TxnCategory? Category { get; set; }
+    public MainCategory? MainCategory { get; set; }
+    public SubCategory? SubCategory { get; set; }
 }
 
 public class UserSetting

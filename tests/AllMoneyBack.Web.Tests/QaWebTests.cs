@@ -21,17 +21,17 @@ public partial class WebIntegrationTests
         return FormTokenRegex().Match(html).Groups[1].Value;
     }
 
-    private async Task<int> FirstMethodIdAsync(HttpClient c, string type = "expense")
+    private async Task<int> FirstMainIdAsync(HttpClient c, string type = "expense")
     {
-        var json = JsonNode.Parse(await (await c.GetAsync($"/api/lookups?type={type}")).Content.ReadAsStringAsync())!;
-        return json["methods"]![0]!["id"]!.GetValue<int>();
+        var json = JsonNode.Parse(await (await c.GetAsync($"/api/categories?type={type}")).Content.ReadAsStringAsync())!;
+        return json[0]!["id"]!.GetValue<int>();
     }
 
     private async Task<string> CreateRecordAsync(HttpClient c, string note, int amount = 100, string date = "2026-12-10")
     {
         var token = await CsrfAsync(c);
         var res = await SendJsonAsync(c, HttpMethod.Post, "/api/records",
-            new { date, amount, type = "expense", methodId = await FirstMethodIdAsync(c), categoryId = (int?)null, note }, token);
+            new { date, amount, type = "expense", mainCategoryId = await FirstMainIdAsync(c), subCategoryId = (int?)null, note }, token);
         Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.Created), await res.Content.ReadAsStringAsync());
         return JsonNode.Parse(await res.Content.ReadAsStringAsync())!["id"]!.GetValue<string>();
     }
@@ -45,7 +45,7 @@ public partial class WebIntegrationTests
         var token = await PendingPageTokenAsync(p);
         Assert.That(token, Is.Not.Empty);
 
-        foreach (var page in new[] { "/records", "/reports", "/trash", "/settings", "/admin/users", "/admin/lookups" })
+        foreach (var page in new[] { "/records", "/reports", "/trash", "/settings", "/admin/users", "/admin/categories", "/" })
         {
             var res = await p.GetAsync(page);
             Assert.Multiple(() =>
@@ -57,9 +57,9 @@ public partial class WebIntegrationTests
 
         foreach (var api in new[]
                  {
-                     "/api/me", "/api/records", "/api/trash", "/api/settings", "/api/users/options", "/api/lookups",
+                     "/api/me", "/api/records", "/api/trash", "/api/settings", "/api/users/options", "/api/categories", "/api/dashboard",
                      "/api/reports?scope=all&from=2026-12-01&to=2026-12-31", "/api/reports/export?scope=all&from=2026-12-01&to=2026-12-31",
-                     "/api/admin/users", "/api/admin/methods",
+                     "/api/admin/users", "/api/admin/categories",
                  })
         {
             var res = await p.GetAsync(api);
@@ -70,7 +70,7 @@ public partial class WebIntegrationTests
         var posts = new (HttpMethod, string, object)[]
         {
             (HttpMethod.Post, "/api/chat", new { message = "午餐 100" }),
-            (HttpMethod.Post, "/api/records", new { date = "2026-12-10", amount = 1, type = "expense", methodId = 1 }),
+            (HttpMethod.Post, "/api/records", new { date = "2026-12-10", amount = 1, type = "expense", mainCategoryId = 1 }),
             (HttpMethod.Put, "/api/settings", new { monthlyBudget = 1 }),
             (HttpMethod.Post, $"/api/trash/{Guid.NewGuid()}/restore", new { }),
             (HttpMethod.Delete, $"/api/records/{Guid.NewGuid()}", new { }),
@@ -92,9 +92,11 @@ public partial class WebIntegrationTests
         var adminId = await ScalarAsync("SELECT id FROM app_user WHERE role = 1");
 
         var page = await u.GetAsync("/admin/users");
-        Assert.That(page.Headers.Location?.OriginalString, Is.EqualTo("/records"));
+        Assert.That(page.Headers.Location?.OriginalString, Is.EqualTo("/"));
+        var catPage = await u.GetAsync("/admin/categories");
+        Assert.That(catPage.Headers.Location?.OriginalString, Is.EqualTo("/"));
 
-        foreach (var url in new[] { "/api/admin/users", "/api/admin/methods", "/api/admin/categories" })
+        foreach (var url in new[] { "/api/admin/users", "/api/admin/categories" })
         {
             var res = await u.GetAsync(url);
             Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden), url);
@@ -104,9 +106,12 @@ public partial class WebIntegrationTests
         var attacks = new (HttpMethod, string, object)[]
         {
             (HttpMethod.Post, $"/api/admin/users/{adminId}/disable", new { }),
-            (HttpMethod.Post, "/api/admin/methods", new { type = "expense", name = "駭客" }),
-            (HttpMethod.Delete, "/api/admin/methods/1", new { }),
-            (HttpMethod.Patch, "/api/admin/methods/1/active", new { isActive = false }),
+            (HttpMethod.Put, $"/api/admin/users/{adminId}/role", new { role = "user" }),
+            (HttpMethod.Post, "/api/admin/main-categories", new { type = "expense", name = "駭客" }),
+            (HttpMethod.Delete, "/api/admin/main-categories/1", new { }),
+            (HttpMethod.Patch, "/api/admin/main-categories/1/active", new { isActive = false }),
+            (HttpMethod.Post, "/api/admin/sub-categories", new { mainCategoryId = 1, name = "駭客" }),
+            (HttpMethod.Put, "/api/admin/sub-categories/order?mainCategoryId=1", new { ids = new[] { 1 } }),
         };
         foreach (var (method, url, body) in attacks)
         {
@@ -128,7 +133,7 @@ public partial class WebIntegrationTests
         var id = await CreateRecordAsync(a, "甲的帳");
         var tokenB = await CsrfAsync(b);
         var tokenAdmin = await CsrfAsync(admin);
-        var body = new { date = "2026-12-10", amount = 1, type = "expense", methodId = await FirstMethodIdAsync(b), categoryId = (int?)null, note = "被竄改", version = "1" }; // v1.1：version 必填（BUG-15）
+        var body = new { date = "2026-12-10", amount = 1, type = "expense", mainCategoryId = await FirstMainIdAsync(b), subCategoryId = (int?)null, note = "被竄改", version = "1" }; // v1.1：version 必填（BUG-15）
 
         foreach (var (who, token, label) in new[] { (b, tokenB, "一般使用者"), (admin, tokenAdmin, "主管理員") })
         {
@@ -165,7 +170,7 @@ public partial class WebIntegrationTests
         var token = await CsrfAsync(a);
         var res = await SendJsonAsync(a, HttpMethod.Post, "/api/records", new
         {
-            date = "2026-12-10", amount = 5, type = "expense", methodId = await FirstMethodIdAsync(a),
+            date = "2026-12-10", amount = 5, type = "expense", mainCategoryId = await FirstMainIdAsync(a),
             ownerId = adminId, owner_user_id = adminId, ownerUserId = adminId, source = "line", deletedAt = "2020-01-01T00:00:00Z",
         }, token);
         var json = JsonNode.Parse(await res.Content.ReadAsStringAsync())!;
@@ -185,7 +190,7 @@ public partial class WebIntegrationTests
     {
         using var a = await ApprovedUserAsync("Uqa_csrf", "QA CSRF");
         var id = await CreateRecordAsync(a, "csrf");
-        var valid = new { date = "2026-12-10", amount = 1, type = "expense", methodId = await FirstMethodIdAsync(a) };
+        var valid = new { date = "2026-12-10", amount = 1, type = "expense", mainCategoryId = await FirstMainIdAsync(a) };
 
         foreach (var token in new string?[] { null, "", "forged-token" })
         {
@@ -228,8 +233,8 @@ public partial class WebIntegrationTests
 
         foreach (var url in new[]
                  {
-                     "/api/records?from=2026-12-01'--", "/api/records?from=2027-02-29", "/api/records?type=income%27--", "/api/records?categoryId=1;DROP",
-                     "/api/records?ownerId=abc", "/api/records?methodId=99999999999", "/api/reports?scope=all&from=2026-12-31&to=2026-12-01",
+                     "/api/records?from=2026-12-01'--", "/api/records?from=2027-02-29", "/api/records?type=income%27--", "/api/records?subCategoryId=1;DROP",
+                     "/api/records?ownerId=abc", "/api/records?mainCategoryId=99999999999", "/api/reports?scope=all&from=2026-12-31&to=2026-12-01",
                      "/api/reports?scope=all&from=1900-01-01&to=2026-12-31", "/api/reports?scope=hacker&from=2026-12-01&to=2026-12-31",
                      "/api/reports?scope=user&from=2026-12-01&to=2026-12-31",
                  })
@@ -239,18 +244,18 @@ public partial class WebIntegrationTests
         }
 
         var token = await CsrfAsync(a);
-        var methodId = await FirstMethodIdAsync(a);
+        var mainCategoryId = await FirstMainIdAsync(a);
         foreach (var bad in new object[]
                  {
-                     new { date = "2026-12-10", amount = 0, type = "expense", methodId },
-                     new { date = "2026-12-10", amount = -5, type = "expense", methodId },
-                     new { date = "2026-12-10", amount = 100_000_000, type = "expense", methodId },
-                     new { date = "2026-12-10", amount = 1.5, type = "expense", methodId },
-                     new { date = "2026-12-10", amount = 1, type = "transfer", methodId },
-                     new { date = "2026-02-30", amount = 1, type = "expense", methodId },
-                     new { date = "2026-12-10", amount = 1, type = "expense", methodId = 424242 },
-                     new { date = "2026-12-10", amount = 1, type = "income", methodId },
-                     new { date = "2026-12-10", amount = 1, type = "expense", methodId, note = new string('字', 201) },
+                     new { date = "2026-12-10", amount = 0, type = "expense", mainCategoryId },
+                     new { date = "2026-12-10", amount = -5, type = "expense", mainCategoryId },
+                     new { date = "2026-12-10", amount = 100_000_000, type = "expense", mainCategoryId },
+                     new { date = "2026-12-10", amount = 1.5, type = "expense", mainCategoryId },
+                     new { date = "2026-12-10", amount = 1, type = "transfer", mainCategoryId },
+                     new { date = "2026-02-30", amount = 1, type = "expense", mainCategoryId },
+                     new { date = "2026-12-10", amount = 1, type = "expense", mainCategoryId = 424242 },
+                     new { date = "2026-12-10", amount = 1, type = "income", mainCategoryId },
+                     new { date = "2026-12-10", amount = 1, type = "expense", mainCategoryId, note = new string('字', 201) },
                  })
         {
             var res = await SendJsonAsync(a, HttpMethod.Post, "/api/records", bad, token);
@@ -313,7 +318,7 @@ public partial class WebIntegrationTests
         {
             Assert.That(bytes[..3], Is.EqualTo(new byte[] { 0xEF, 0xBB, 0xBF }), "UTF-8 BOM");
             Assert.That(bytes[3], Is.Not.EqualTo((byte)0xEF), "不可有雙重 BOM");
-            Assert.That(text, Does.Contain("日期,類型,金額,方式,分類,備註,記錄人,來源,建立時間"));
+            Assert.That(text, Does.Contain("日期,形式,金額,主分類,子分類,備註,記錄人,來源,建立時間"));
             Assert.That(text, Does.Not.Contain("付款方式"));
             Assert.That(text, Does.Contain("\r\n"));
             Assert.That(text, Does.Contain("'=HYPERLINK").And.Contain("'+SUM(1)").And.Contain("'=cmd"));

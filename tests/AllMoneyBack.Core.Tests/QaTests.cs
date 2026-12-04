@@ -36,16 +36,16 @@ public abstract class QaBase
         if (Tdb is not null) await Tdb.DisposeAsync();
     }
 
-    protected async Task<RecordDto> AddAsync(AppUser who, int amount, TxnType type = TxnType.Expense, string method = "現金",
-        string? category = null, DateOnly? date = null, string? note = null, Services? svc = null)
+    protected async Task<RecordDto> AddAsync(AppUser who, int amount, TxnType type = TxnType.Expense, string main = "現金",
+        string? sub = null, DateOnly? date = null, string? note = null, Services? svc = null)
     {
         svc ??= S;
         return await svc.Records.CreateAsync(who.Id, new RecordCreate
         {
             Amount = amount,
             Type = type,
-            MethodId = await svc.MethodIdAsync(type, method),
-            CategoryId = category is null ? null : await svc.CategoryIdAsync(type, category),
+            MainCategoryId = await svc.MainIdAsync(type, main),
+            SubCategoryId = sub is null ? null : await svc.SubIdAsync(type, main, sub),
             Date = date ?? new DateOnly(2026, 12, 10),
             Note = note,
         }, RecordSources.WebForm);
@@ -184,7 +184,7 @@ public class QaRegressionTests : QaBase
         var rec = await s2.Records.CreateAsync(User.Id, new RecordCreate
         {
             Amount = 10,
-            MethodId = await s2.MethodIdAsync(TxnType.Expense, "現金"),
+            MainCategoryId = await s2.MainIdAsync(TxnType.Expense, "現金"),
         }, RecordSources.WebForm);
         Assert.Multiple(() =>
         {
@@ -254,29 +254,39 @@ public class QaRegressionTests : QaBase
     // ===== US-09～US-11 =====
 
     [Test]
-    public async Task Lookup_UsedOnlyByTrashRecord_CannotBeDeleted()
+    public async Task Category_UsedOnlyByTrashRecord_CannotBeDeleted()
     {
-        var rec = await AddAsync(User, 100, category: "泌乳");
+        var rec = await AddAsync(User, 100, sub: "泌乳");
         await S.Records.SoftDeleteAsync(User.Id, rec.Id, RecordSources.WebForm);
-        var catId = await S.CategoryIdAsync(TxnType.Expense, "泌乳");
-        Assert.That(async () => await S.Lookups.DeleteAsync(Admin.Id, LookupKind.Category, catId),
+        var subId = await S.SubIdAsync(TxnType.Expense, "現金", "泌乳");
+        var mainId = await S.MainIdAsync(TxnType.Expense, "現金");
+        Assert.That(async () => await S.Categories.DeleteSubAsync(Admin.Id, subId),
+            Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.LookupInUse));
+        Assert.That(async () => await S.Categories.DeleteMainAsync(Admin.Id, mainId),
             Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.LookupInUse));
     }
 
     [Test]
-    public async Task Lookup_Reorder_RejectsPartialOrDuplicateOrForeignIds()
+    public async Task Category_Reorder_RejectsPartialOrDuplicateOrForeignIds()
     {
-        var all = (await S.Lookups.ListAsync(LookupKind.Method, TxnType.Expense, true)).Select(x => x.Id).ToList();
-        var other = (await S.Lookups.ListAsync(LookupKind.Method, TxnType.Income, true)).Select(x => x.Id).First();
+        var all = (await S.Categories.TreeAsync(TxnType.Expense, true)).Select(x => x.Id).ToList();
+        var other = (await S.Categories.TreeAsync(TxnType.Income, true)).Select(x => x.Id).First();
         foreach (var bad in new List<int>[] { [all[0]], [all[0], all[0]], [all[0], other], [] })
-            Assert.That(async () => await S.Lookups.ReorderAsync(Admin.Id, LookupKind.Method, TxnType.Expense, bad),
+            Assert.That(async () => await S.Categories.ReorderMainsAsync(Admin.Id, TxnType.Expense, bad),
+                Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.ValidationFailed));
+
+        var cash = (await S.Categories.TreeAsync(TxnType.Expense, true)).Single(x => x.Name == "現金");
+        var subs = cash.Subs.Select(x => x.Id).ToList();
+        var foreignSub = await S.SubIdAsync(TxnType.Expense, "轉帳", "泌乳");
+        foreach (var bad in new List<int>[] { [subs[0]], [subs[0], subs[0]], [subs[0], foreignSub], [] })
+            Assert.That(async () => await S.Categories.ReorderSubsAsync(Admin.Id, cash.Id, bad),
                 Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.ValidationFailed));
     }
 
     [TestCase("現金")]
     [TestCase(" 現金 ")]
-    public async Task Lookup_DuplicateAfterTrim(string name)
-        => Assert.That(async () => await S.Lookups.CreateAsync(Admin.Id, LookupKind.Method, TxnType.Expense, name),
+    public async Task Category_DuplicateAfterTrim(string name)
+        => Assert.That(async () => await S.Categories.CreateMainAsync(Admin.Id, TxnType.Expense, name),
             Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.DuplicateName));
 
     // ===== US-08 對話記帳邊界 =====
@@ -285,7 +295,7 @@ public class QaRegressionTests : QaBase
     public async Task ChatExecutor_Delete_NeedsBooleanTrue()
     {
         var rec = await AddAsync(User, 70, note: "待刪");
-        var exec = new ChatToolExecutor(User.Id, RecordSources.WebChat, await S.Lookups.SnapshotAsync(), S.Records, S.Budget);
+        var exec = new ChatToolExecutor(User.Id, RecordSources.WebChat, await S.Categories.SnapshotAsync(), S.Records, S.Budget);
         var noConfirm = await exec.RunAsync("delete_record", new JsonObject { ["id"] = rec.Id.ToString(), ["confirm"] = false });
         var stringTrue = await exec.RunAsync("delete_record", new JsonObject { ["id"] = rec.Id.ToString(), ["confirm"] = "true" });
         var badId = await exec.RunAsync("delete_record", new JsonObject { ["id"] = "not-a-guid", ["confirm"] = true });
@@ -306,7 +316,7 @@ public class QaRegressionTests : QaBase
     [TestCase(10_000_000_000, false)]
     public async Task ChatExecutor_AmountParsing(object amount, bool ok)
     {
-        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Lookups.SnapshotAsync(), S.Records, S.Budget);
+        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Categories.SnapshotAsync(), S.Records, S.Budget);
         var input = new JsonObject { ["amount"] = JsonSerializer.SerializeToNode(amount) };
         var res = await exec.RunAsync("add_record", input);
         Assert.That(res.IsError, Is.EqualTo(!ok), res.Content);
@@ -317,7 +327,7 @@ public class QaRegressionTests : QaBase
     {
         await AddAsync(Admin, 999, note: "別人的");
         await AddAsync(User, 1, note: "我的");
-        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Lookups.SnapshotAsync(), S.Records, S.Budget);
+        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Categories.SnapshotAsync(), S.Records, S.Budget);
         var res = await exec.RunAsync("query_records", new JsonObject { ["ownerId"] = Admin.Id, ["owner"] = "all", ["keyword"] = "" });
         Assert.That(res.Content, Does.Contain("我的").And.Not.Contain("別人的"));
     }
@@ -420,7 +430,7 @@ public class QaKnownDefectTests : QaBase
     public async Task BUG03_ChatQuery_TotalsMustCoverAllMatchingRecords()
     {
         for (var i = 0; i < 60; i++) await AddAsync(User, 10);
-        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Lookups.SnapshotAsync(), S.Records, S.Budget);
+        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Categories.SnapshotAsync(), S.Records, S.Budget);
         var res = await exec.RunAsync("query_records", new JsonObject { ["from"] = "2026-12-01", ["to"] = "2026-12-31" });
         var json = JsonNode.Parse(res.Content)!;
         Assert.That(json["total_expense"]!.GetValue<int>(), Is.EqualTo(600), "合計應涵蓋 60 筆全部");
@@ -479,12 +489,12 @@ public class QaKnownDefectTests : QaBase
 
     /// <summary>BUG-08：同時停用某類型最後兩個啟用中的方式（兩個分頁／連點）→ 兩邊都通過「至少留一個」檢查，結果零個啟用中，之後無法新增紀錄</summary>
     [Test]
-    public async Task BUG08_ConcurrentDisable_MustKeepOneActiveMethod()
+    public async Task BUG08_ConcurrentDisable_MustKeepOneActiveMainCategory()
     {
-        var ids = (await S.Lookups.ListAsync(LookupKind.Method, TxnType.Expense, true)).Select(x => x.Id).ToList();
+        var ids = (await S.Categories.TreeAsync(TxnType.Expense, true)).Select(x => x.Id).ToList();
         for (var attempt = 0; attempt < 30; attempt++)
         {
-            foreach (var id in ids) await S.Lookups.SetActiveAsync(Admin.Id, LookupKind.Method, id, true);
+            foreach (var id in ids) await S.Categories.SetMainActiveAsync(Admin.Id, id, true);
             await using var a = new Services(Tdb);
             await using var b = new Services(Tdb);
             static async Task Try(Func<Task> f)
@@ -493,10 +503,10 @@ public class QaKnownDefectTests : QaBase
             }
 
             await Task.WhenAll(
-                Try(() => a.Lookups.SetActiveAsync(Admin.Id, LookupKind.Method, ids[0], false)),
-                Try(() => b.Lookups.SetActiveAsync(Admin.Id, LookupKind.Method, ids[1], false)));
-            var active = (await S.Lookups.ListAsync(LookupKind.Method, TxnType.Expense, false)).Count;
-            Assert.That(active, Is.GreaterThanOrEqualTo(1), $"第 {attempt + 1} 次：支出沒有任何啟用中的方式");
+                Try(() => a.Categories.SetMainActiveAsync(Admin.Id, ids[0], false)),
+                Try(() => b.Categories.SetMainActiveAsync(Admin.Id, ids[1], false)));
+            var active = (await S.Categories.TreeAsync(TxnType.Expense, false)).Count;
+            Assert.That(active, Is.GreaterThanOrEqualTo(1), $"第 {attempt + 1} 次：支出沒有任何啟用中的主分類");
         }
     }
 

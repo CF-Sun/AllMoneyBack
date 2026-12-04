@@ -78,6 +78,10 @@
     return l ? esc(l.name) + (l.isActive ? "" : "（已停用）") : "";
   }
 
+  // 圖表配色：8 色＋「其他」灰色，報表與儀表板共用
+  const chartColors = ["#22c55e", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#ec4899", "#0ea5e9"];
+  const othersColor = "#94a3b8";
+
   window.AMB = {
     api,
     esc,
@@ -90,6 +94,8 @@
     ownerLabel,
     lookupLabel,
     me: Number(document.body.dataset.me || 0),
-    isAdmin: document.body.dataset.admin === "1",
+    role: document.body.dataset.role || "user", // owner／manager／user
+    chartColors,
+    othersColor,
   };
 })();

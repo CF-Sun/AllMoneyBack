@@ -8,8 +8,8 @@ namespace AllMoneyBack.Core.Data;
 public interface IAppDb
 {
     DbSet<AppUser> Users { get; }
-    DbSet<TxnMethod> Methods { get; }
-    DbSet<TxnCategory> Categories { get; }
+    DbSet<MainCategory> MainCategories { get; }
+    DbSet<SubCategory> SubCategories { get; }
     DbSet<LedgerRecord> Records { get; }
     DbSet<UserSetting> UserSettings { get; }
     DbSet<BudgetAlert> BudgetAlerts { get; }

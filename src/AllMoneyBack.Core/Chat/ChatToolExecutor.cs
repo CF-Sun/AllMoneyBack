@@ -16,12 +16,15 @@ public record ToolResult(string Content, bool IsError, RecordDto? Added = null);
 public class ChatToolExecutor(
     long me,
     string source,
-    LookupSnapshot lookups,
+    CategoryTree tree,
     RecordService records,
     BudgetService budget)
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private const string NotFoundMessage = "找不到該筆紀錄";
+
+    /// <summary>adjusted／回覆中「沒有子分類」的說法</summary>
+    public const string NoSubLabel = "未選子分類";
 
     public async Task<ToolResult> RunAsync(string name, JsonObject input, CancellationToken ct = default)
     {
@@ -56,15 +59,26 @@ public class ChatToolExecutor(
     private async Task<ToolResult> AddAsync(JsonObject input, CancellationToken ct)
     {
         var type = ParseType(Str(input, "type")) ?? TxnType.Expense;
-        var methodName = Str(input, "method");
-        var categoryName = Str(input, "category");
+        var mainName = Str(input, "main_category");
+        var subName = Str(input, "sub_category");
+        if (subName == "none") subName = null;
+
+        int? mainId = null, subId = null;
+        if (subName is not null)
+        {
+            var (m, sub) = mainName is not null ? ResolveSubUnder(ResolveActiveMain(type, mainName), subName) : ResolveSubAnywhere(type, subName);
+            mainId = m.Id;
+            subId = sub.Id;
+        }
+        else if (mainName is not null) mainId = ResolveActiveMain(type, mainName).Id;
+
         var rec = await records.CreateAsync(me, new RecordCreate
         {
             Date = ParseDate(Str(input, "date")),
             Amount = Int(input, "amount") ?? throw new ToolInputException("缺少金額"),
             Type = type,
-            MethodId = methodName is null ? null : ResolveActive(LookupKind.Method, type, methodName),
-            CategoryId = categoryName is null || categoryName == "none" ? null : ResolveActive(LookupKind.Category, type, categoryName),
+            MainCategoryId = mainId, // null = 預設排序第一的啟用主分類（Q1）
+            SubCategoryId = subId,
             Note = Str(input, "note"),
         }, source, ct);
         await budget.CheckAsync(me, ct);
@@ -73,7 +87,7 @@ public class ChatToolExecutor(
         {
             ok = true,
             record = Brief(rec),
-            defaults_applied = new { date = !input.ContainsKey("date"), method = methodName is null },
+            defaults_applied = new { date = !input.ContainsKey("date"), main_category = mainId is null },
         }, rec);
     }
 
@@ -84,25 +98,37 @@ public class ChatToolExecutor(
         TxnTypes.TryParse(current.Type, out var currentType);
         var type = ParseType(Str(input, "type"));
         var effectiveType = type ?? currentType;
-        var methodName = Str(input, "method");
-        var categoryName = input.ContainsKey("category") ? Str(input, "category") : null;
+        var sameType = type is null || type == currentType;
+        var mainName = Str(input, "main_category");
+        var setSub = input.ContainsKey("sub_category");
+        var subName = setSub ? Str(input, "sub_category") : null;
+        if (subName == "none") subName = null;
 
-        int? methodId = null;
-        if (methodName is not null)
-        {
-            // 方式名稱等於原值時（即使已停用）允許保留
-            methodId = type is null && string.Equals(methodName, current.Method.Name, StringComparison.OrdinalIgnoreCase)
-                ? current.Method.Id
-                : ResolveActive(LookupKind.Method, effectiveType, methodName);
-        }
+        // 主分類：名稱等於原值且沒改形式時（即使已停用）允許保留
+        MainCategoryDto? main = null;
+        if (mainName is not null)
+            main = sameType && NameEq(mainName, current.MainCategory.Name)
+                ? tree.FindMain(current.MainCategory.Id)
+                : ResolveActiveMain(effectiveType, mainName);
 
-        var setCategory = input.ContainsKey("category");
-        int? categoryId = null;
-        if (setCategory && categoryName is not null && categoryName != "none")
+        int? subId = null;
+        if (subName is not null)
         {
-            categoryId = type is null && current.Category is not null && string.Equals(categoryName, current.Category.Name, StringComparison.OrdinalIgnoreCase)
-                ? current.Category.Id
-                : ResolveActive(LookupKind.Category, effectiveType, categoryName);
+            if (main is not null)
+                subId = main.Id == current.MainCategory.Id && current.SubCategory is { } cs && NameEq(subName, cs.Name)
+                    ? cs.Id
+                    : ResolveSubUnder(main, subName).Sub.Id;
+            else if (sameType && current.SubCategory is { } cur && NameEq(subName, cur.Name))
+                subId = cur.Id; // 保留原值
+            else if (sameType && tree.FindMain(current.MainCategory.Id) is { } curMain
+                     && CategoryTree.SelectableSubs(curMain).FirstOrDefault(x => NameEq(x.Name, subName)) is { } hit)
+                subId = hit.Id; // 原主分類底下就有
+            else
+            {
+                var (m, sub) = ResolveSubAnywhere(effectiveType, subName);
+                main = m;
+                subId = sub.Id;
+            }
         }
 
         var (before, after) = await records.UpdateAsync(me, id, new RecordPatch
@@ -110,28 +136,20 @@ public class ChatToolExecutor(
             Date = ParseDate(Str(input, "date")),
             Amount = Int(input, "amount"),
             Type = type,
-            MethodId = methodId,
-            SetCategory = setCategory,
-            CategoryId = categoryId,
+            MainCategoryId = main?.Id,
+            SetSubCategory = setSub,
+            SubCategoryId = subId,
             SetNote = input.ContainsKey("note"),
             Note = Str(input, "note"),
         }, source, ct);
         await budget.CheckAsync(me, ct);
 
-        // [新增] D16：改類型時系統自動調整的方式／分類，回傳給 Claude 逐項告知使用者
+        // D25：系統自動調整的主分類／子分類，回傳給 Claude 逐項告知使用者（依名稱比較）
         var adjusted = new Dictionary<string, object>();
-        if (before.Type != after.Type)
-        {
-            // 依名稱比較：支出「現金」換成收入「現金」對使用者來說沒有改變
-            if (methodName is null && !NameEq(before.Method.Name, after.Method.Name))
-                adjusted["method"] = new { from = before.Method.Name, to = after.Method.Name };
-            if (!setCategory && !NameEq(before.Category?.Name ?? "", after.Category?.Name ?? ""))
-                adjusted["category"] = new
-                {
-                    from = before.Category?.Name ?? ReportService.Uncategorized,
-                    to = after.Category?.Name ?? ReportService.Uncategorized,
-                };
-        }
+        if (mainName is null && main is null && !NameEq(before.MainCategory.Name, after.MainCategory.Name))
+            adjusted["mainCategory"] = new { from = before.MainCategory.Name, to = after.MainCategory.Name };
+        if (!setSub && !NameEq(before.SubCategory?.Name ?? "", after.SubCategory?.Name ?? ""))
+            adjusted["subCategory"] = new { from = before.SubCategory?.Name ?? NoSubLabel, to = after.SubCategory?.Name ?? NoSubLabel };
 
         return adjusted.Count == 0
             ? Ok(new { ok = true, before = Brief(before), after = Brief(after) })
@@ -162,20 +180,23 @@ public class ChatToolExecutor(
     private async Task<ToolResult> QueryAsync(JsonObject input, CancellationToken ct)
     {
         var type = ParseType(Str(input, "type"));
-        var methodName = Str(input, "method");
-        var categoryName = Str(input, "category");
-        IReadOnlyCollection<int>? methodIds = null;
-        IReadOnlyCollection<int>? categoryIds = null;
-        if (methodName is not null)
+        var mainName = Str(input, "main_category");
+        var subName = Str(input, "sub_category");
+        var mains = tree.Mains.Where(m => type is null || m.Type == type.Value.ToApi()).ToList();
+        IReadOnlyCollection<int>? mainIds = null;
+        IReadOnlyCollection<int>? subIds = null;
+        if (mainName is not null)
         {
-            methodIds = lookups.Methods.Where(m => NameEq(m.Name, methodName) && (type is null || m.Type == type.Value.ToApi())).Select(m => m.Id).ToList();
-            if (methodIds.Count == 0) throw new ToolInputException($"找不到方式「{methodName}」");
+            mains = mains.Where(m => NameEq(m.Name, mainName)).ToList();
+            if (mains.Count == 0) throw new ToolInputException($"找不到主分類「{mainName}」");
+            mainIds = mains.Select(m => m.Id).ToList();
         }
 
-        if (categoryName is not null && categoryName != "none")
+        // T6：依子分類名稱查詢時，同名跨主分類全部列入；有給主分類時只查該主分類底下
+        if (subName is not null && subName != "none")
         {
-            categoryIds = lookups.Categories.Where(c => NameEq(c.Name, categoryName) && (type is null || c.Type == type.Value.ToApi())).Select(c => c.Id).ToList();
-            if (categoryIds.Count == 0) throw new ToolInputException($"找不到分類「{categoryName}」");
+            subIds = mains.SelectMany(m => m.Subs).Where(x => NameEq(x.Name, subName)).Select(x => x.Id).ToList();
+            if (subIds.Count == 0) throw new ToolInputException($"找不到子分類「{subName}」");
         }
 
         var limit = Math.Clamp(Int(input, "limit") ?? 50, 1, 200);
@@ -185,9 +206,9 @@ public class ChatToolExecutor(
             To = ParseDate(Str(input, "to")),
             Keyword = Str(input, "keyword"),
             Type = type,
-            MethodIds = methodIds,
-            CategoryIds = categoryIds,
-            UncategorizedOnly = categoryName == "none",
+            MainCategoryIds = mainIds,
+            SubCategoryIds = subIds,
+            SubNoneOnly = subName == "none",
             OwnerId = me, // 只查自己（D10）
             Limit = limit,
         };
@@ -207,20 +228,46 @@ public class ChatToolExecutor(
         });
     }
 
-    /// <summary>名稱 → 啟用中的 id（依類型、不分大小寫）；對不到或已停用就回錯誤讓 Claude 重問</summary>
-    private int ResolveActive(LookupKind kind, TxnType type, string name)
+    /// <summary>主分類名稱 → 該形式啟用中的主分類（不分大小寫）；對不到或已停用就回錯誤讓 Claude 重問</summary>
+    private MainCategoryDto ResolveActiveMain(TxnType type, string name)
     {
-        var items = kind == LookupKind.Method ? lookups.Methods : lookups.Categories;
-        var hit = items.FirstOrDefault(x => x.Type == type.ToApi() && NameEq(x.Name, name));
-        var label = LookupService.Label(kind);
+        var hit = tree.MainsOf(type).FirstOrDefault(m => NameEq(m.Name, name));
         if (hit is null)
-        {
-            var options = (kind == LookupKind.Method ? lookups.ActiveMethods(type) : lookups.ActiveCategories(type)).Select(x => x.Name);
-            throw new ToolInputException($"「{type.ToLabel()}」沒有名為「{name}」的{label}，可用的有：{string.Join("、", options)}");
-        }
+            throw new ToolInputException($"「{type.ToLabel()}」沒有名為「{name}」的主分類，可用的有：{Names(tree.ActiveMains(type).Select(m => m.Name))}");
+        if (!hit.IsActive) throw new ToolInputException($"主分類「{hit.Name}」已停用，請改用其他主分類，可用的有：{Names(tree.ActiveMains(type).Select(m => m.Name))}");
+        return hit;
+    }
 
-        if (!hit.IsActive) throw new ToolInputException($"{label}「{hit.Name}」已停用，請改用其他{label}");
-        return hit.Id;
+    /// <summary>主分類底下的可選子分類（X24）</summary>
+    private static (MainCategoryDto Main, SubCategoryDto Sub) ResolveSubUnder(MainCategoryDto main, string name)
+    {
+        var options = CategoryTree.SelectableSubs(main).ToList();
+        var hit = options.FirstOrDefault(x => NameEq(x.Name, name));
+        if (hit is not null) return (main, hit);
+        var disabled = main.Subs.Any(x => NameEq(x.Name, name));
+        throw new ToolInputException($"「{main.Name}」底下{(disabled ? $"的子分類「{name}」已停用" : $"沒有子分類「{name}」")}，可用的有：{Names(options.Select(x => x.Name))}");
+    }
+
+    /// <summary>
+    /// 只給子分類：依形式在所有啟用主分類底下找同名可選子分類（SA 2.4、X25）。
+    /// 1 個 → 自動帶主分類；0 個 → 錯誤列出可用清單；2 個以上 → 錯誤，Claude 必須反問（T3）。
+    /// </summary>
+    private (MainCategoryDto Main, SubCategoryDto Sub) ResolveSubAnywhere(TxnType type, string name)
+    {
+        var hits = tree.ActiveMains(type)
+            .SelectMany(m => CategoryTree.SelectableSubs(m).Where(x => NameEq(x.Name, name)).Select(x => (Main: m, Sub: x)))
+            .ToList();
+        if (hits.Count == 1) return hits[0];
+        if (hits.Count > 1)
+            throw new ToolInputException($"子分類「{hits[0].Sub.Name}」同時在：{string.Join("、", hits.Select(h => h.Main.Name))}底下，請問使用者是哪一個主分類");
+        var all = tree.ActiveMains(type).SelectMany(m => CategoryTree.SelectableSubs(m).Select(x => $"{m.Name}／{x.Name}"));
+        throw new ToolInputException($"「{type.ToLabel()}」找不到可用的子分類「{name}」，可用的有：{Names(all)}");
+    }
+
+    private static string Names(IEnumerable<string> names)
+    {
+        var list = names.ToList();
+        return list.Count == 0 ? "（無）" : string.Join("、", list);
     }
 
     private static bool NameEq(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -232,8 +279,8 @@ public class ChatToolExecutor(
         amount = r.Amount,
         type = r.Type,
         type_label = r.Type == "income" ? "收入" : "支出",
-        method = r.Method.Name,
-        category = r.Category?.Name,
+        main_category = r.MainCategory.Name,
+        sub_category = r.SubCategory?.Name,
         note = r.Note,
     };
 
@@ -262,7 +309,7 @@ public class ChatToolExecutor(
     private static TxnType? ParseType(string? s)
     {
         if (s is null) return null;
-        return TxnTypes.TryParse(s, out var t) ? t : throw new ToolInputException($"類型需為 expense 或 income：{s}");
+        return TxnTypes.TryParse(s, out var t) ? t : throw new ToolInputException($"形式需為 expense 或 income：{s}");
     }
 
     private static DateOnly? ParseDate(string? s)

@@ -8,20 +8,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AllMoneyBack.Core.Services;
 
-/// <summary>報表範圍（US-15）</summary>
-public enum ReportScope
-{
-    Me,
-    User,
-    All,
-}
-
 public record ReportQuery(ReportScope Scope, long? UserId, DateOnly From, DateOnly To);
 
 // [調整] BUG-07：所有金額彙總與 DTO 改用 long（SA 15.6）
-public record MethodStat(int MethodId, string Name, long Amount, int Count);
-
-public record CategoryStat(int? CategoryId, string Name, long Expense, long Income, int Count);
+/// <summary>子分類統計列（D27）：只列有資料的（形式, 主分類, 子分類）組合</summary>
+public record SubCategoryStat(string Type, int MainCategoryId, string MainName, int? SubCategoryId, string SubName, bool IsActive, long Amount, int Count);
 
 public record TrendPoint(string Label, long Expense, long Income);
 
@@ -37,8 +28,8 @@ public record ReportDto(
     long Net,
     int Count,
     long DailyAvgExpense,
-    IReadOnlyList<MethodStat> ByMethod,
-    IReadOnlyList<CategoryStat> ByCategory,
+    IReadOnlyList<MainCategoryStat> ByMainCategory,
+    IReadOnlyList<SubCategoryStat> BySubCategory,
     string TrendUnit,
     IReadOnlyList<TrendPoint> Trend,
     PreviousPeriod Previous);
@@ -47,11 +38,12 @@ public record ReportDto(
 public class ReportService(IAppDb db, AppTime? time = null)
 {
     private readonly AppTime _time = time ?? new AppTime(new SystemClock());
+    private readonly LedgerStats _stats = new(db);
 
     /// <summary>[新增] D17：CSV「建立時間」格式（台北時間）</summary>
     public const string CsvTimeFormat = "yyyy-MM-dd HH:mm:ss";
 
-    public const string Uncategorized = "未分類";
+    public const string NoSubCategory = "（未選子分類）";
     public const int MaxRangeDays = 3660;
 
     public static string ScopeName(ReportScope s) => s switch
@@ -78,50 +70,28 @@ public class ReportService(IAppDb db, AppTime? time = null)
         if (DateRange.DaysInclusive(from, to) > MaxRangeDays) throw AppException.Validation("查詢範圍最多 10 年");
     }
 
-    private IQueryable<LedgerRecord> Scoped(long me, ReportQuery q)
-    {
-        var src = db.Records.AsNoTracking().Where(r => r.DeletedAt == null);
-        return q.Scope switch
-        {
-            ReportScope.Me => src.Where(r => r.OwnerUserId == me),
-            ReportScope.User when q.UserId is { } uid => src.Where(r => r.OwnerUserId == uid),
-            ReportScope.User => throw AppException.Validation("請選擇要查看的人"),
-            _ => src,
-        };
-    }
+    private IQueryable<LedgerRecord> Scoped(long me, ReportQuery q) => _stats.Scoped(me, q.Scope, q.UserId);
 
     public async Task<ReportDto> BuildAsync(long me, ReportQuery q, CancellationToken ct = default)
     {
         ValidateRange(q.From, q.To);
         var scoped = Scoped(me, q);
-        var inRange = scoped.Where(r => r.RecordDate >= q.From && r.RecordDate <= q.To);
+        var inRange = LedgerStats.InRange(scoped, q.From, q.To);
 
-        var totals = await inRange.GroupBy(r => r.TxnType)
-            .Select(g => new { Type = g.Key, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
-            .ToListAsync(ct);
-        var totalExpense = totals.Where(t => t.Type == TxnType.Expense).Sum(t => t.Sum);
-        var totalIncome = totals.Where(t => t.Type == TxnType.Income).Sum(t => t.Sum);
-        var count = totals.Sum(t => t.Count);
+        // 總額與主分類占比（支出）與儀表板共用 LedgerStats
+        var totals = await _stats.TotalsAsync(inRange, ct);
+        var totalExpense = totals.Expense;
+        var totalIncome = totals.Income;
+        var count = totals.Count;
+        var byMain = await _stats.ByMainCategoryAsync(inRange, TxnType.Expense, ct);
 
-        // 方式占比（支出）：依實際方式動態分組
-        var methodAgg = await inRange.Where(r => r.TxnType == TxnType.Expense)
-            .GroupBy(r => r.MethodId)
-            .Select(g => new { MethodId = g.Key, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
+        // 子分類統計：只列有資料的（形式, 主分類, 子分類）組合（D27）
+        var subAgg = await inRange.GroupBy(r => new { r.TxnType, r.MainCategoryId, r.SubCategoryId })
+            .Select(g => new { g.Key.TxnType, g.Key.MainCategoryId, g.Key.SubCategoryId, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
             .ToListAsync(ct);
-        var methods = await db.Methods.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
-        var byMethod = methodAgg
-            .Select(m => new MethodStat(m.MethodId, methods.TryGetValue(m.MethodId, out var mm) ? mm.Name : "?", m.Sum, m.Count))
-            .OrderBy(m => methods.TryGetValue(m.MethodId, out var mm) ? mm.SortOrder : int.MaxValue)
-            .ThenBy(m => m.MethodId)
-            .ToList();
-
-        // 分類統計：依分類名稱合併支出與收入（「泌乳」支出、收入各一筆項目，報表合成一列），無資料的啟用中分類仍列出，最後是「未分類」
-        var catAgg = await inRange.GroupBy(r => new { r.CategoryId, r.TxnType })
-            .Select(g => new { g.Key.CategoryId, g.Key.TxnType, Sum = g.Sum(r => (long)r.Amount), Count = g.Count() })
-            .ToListAsync(ct);
-        var categories = await db.Categories.AsNoTracking().ToListAsync(ct);
-        var byCategory = BuildCategoryStats(categories,
-            catAgg.Select(c => (c.CategoryId, c.TxnType, c.Sum, c.Count)));
+        var mains = await db.MainCategories.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
+        var subs = await db.SubCategories.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
+        var bySub = BuildSubCategoryStats(mains, subs, subAgg.Select(a => (a.TxnType, a.MainCategoryId, a.SubCategoryId, a.Sum, a.Count)));
 
         var days = Math.Max(1, DateRange.DaysInclusive(q.From, q.To));
         var trendUnit = days <= 31 ? "day" : "month";
@@ -142,15 +112,10 @@ public class ReportService(IAppDb db, AppTime? time = null)
         }
         else
         {
-            var monthAgg = await inRange.GroupBy(r => new { r.RecordDate.Year, r.RecordDate.Month, r.TxnType })
-                .Select(g => new { g.Key.Year, g.Key.Month, g.Key.TxnType, Sum = g.Sum(r => (long)r.Amount) })
-                .ToListAsync(ct);
-            trend = monthAgg.GroupBy(x => (x.Year, x.Month))
-                .OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month)
-                .Select(g => new TrendPoint($"{g.Key.Year:D4}-{g.Key.Month:D2}",
-                    g.Where(x => x.TxnType == TxnType.Expense).Sum(x => x.Sum),
-                    g.Where(x => x.TxnType == TxnType.Income).Sum(x => x.Sum)))
-                .ToList();
+            // 月趨勢與儀表板共用；只列有資料的月份（沿用 v1.2）
+            var months = await _stats.MonthlyTrendAsync(inRange, q.From, q.To, ct);
+            trend = months.Where(m => m.Expense != 0 || m.Income != 0)
+                .Select(m => new TrendPoint(m.Key, m.Expense, m.Income)).ToList();
         }
 
         var (prevFrom, prevTo) = DateRange.Previous(q.From, q.To);
@@ -168,8 +133,8 @@ public class ReportService(IAppDb db, AppTime? time = null)
             totalIncome - totalExpense,
             count,
             RoundJs((double)totalExpense / days),
-            byMethod,
-            byCategory,
+            byMain,
+            bySub,
             trendUnit,
             trend,
             new PreviousPeriod(DateRange.Fmt(prevFrom), DateRange.Fmt(prevTo), prevExpense, ChangePct(totalExpense, prevExpense)));
@@ -182,36 +147,28 @@ public class ReportService(IAppDb db, AppTime? time = null)
     /// <summary>與 JavaScript Math.round 相同（.5 往正無限大進位）</summary>
     public static long RoundJs(double v) => (long)Math.Floor(v + 0.5);
 
-    public static List<CategoryStat> BuildCategoryStats(IReadOnlyList<TxnCategory> categories,
-        IEnumerable<(int? CategoryId, TxnType Type, long Sum, int Count)> agg)
+    /// <summary>
+    /// 子分類統計（D27）：依形式（支出先）、主分類排序、子分類排序；沒選子分類的列為「（未選子分類）」排在該主分類最後。
+    /// isActive：有子分類時為「可選」狀態，沒有時為主分類是否啟用。
+    /// </summary>
+    public static List<SubCategoryStat> BuildSubCategoryStats(IReadOnlyDictionary<int, MainCategory> mains, IReadOnlyDictionary<int, SubCategory> subs,
+        IEnumerable<(TxnType Type, int MainId, int? SubId, long Sum, int Count)> agg)
     {
-        var byId = categories.ToDictionary(c => c.Id);
-        var rows = new Dictionary<string, (int? FirstId, int Order, long Expense, long Income, int Count)>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var c in categories.Where(c => c.IsActive).OrderBy(c => c.SortOrder).ThenBy(c => c.Id))
-            if (!rows.ContainsKey(c.Name)) rows[c.Name] = (c.Id, c.SortOrder, 0L, 0L, 0);
-
-        (long Expense, long Income, int Count) none = (0, 0, 0);
-        foreach (var a in agg)
-        {
-            if (a.CategoryId is null || !byId.TryGetValue(a.CategoryId.Value, out var cat))
+        return agg
+            .Select(a =>
             {
-                none = (none.Expense + (a.Type == TxnType.Expense ? a.Sum : 0), none.Income + (a.Type == TxnType.Income ? a.Sum : 0), none.Count + a.Count);
-                continue;
-            }
-
-            var cur = rows.TryGetValue(cat.Name, out var r) ? r : (cat.Id, cat.SortOrder, 0L, 0L, 0);
-            rows[cat.Name] = (cur.FirstId, cur.Order,
-                cur.Expense + (a.Type == TxnType.Expense ? a.Sum : 0),
-                cur.Income + (a.Type == TxnType.Income ? a.Sum : 0),
-                cur.Count + a.Count);
-        }
-
-        var list = rows.OrderBy(kv => kv.Value.Order).ThenBy(kv => kv.Value.FirstId)
-            .Select(kv => new CategoryStat(kv.Value.FirstId, kv.Key, kv.Value.Expense, kv.Value.Income, kv.Value.Count))
+                var m = mains.GetValueOrDefault(a.MainId);
+                var s = a.SubId is { } sid ? subs.GetValueOrDefault(sid) : null;
+                var active = a.SubId is null ? m?.IsActive ?? false : CategoryService.IsSelectable(s?.IsActive ?? false, m?.IsActive ?? false);
+                return (a, m, s, stat: new SubCategoryStat(a.Type.ToApi(), a.MainId, m?.Name ?? "?", a.SubId,
+                    a.SubId is null ? NoSubCategory : s?.Name ?? "?", active, a.Sum, a.Count));
+            })
+            .OrderBy(x => x.a.Type)
+            .ThenBy(x => x.m?.SortOrder ?? int.MaxValue).ThenBy(x => x.a.MainId)
+            .ThenBy(x => x.a.SubId is null ? 1 : 0)
+            .ThenBy(x => x.s?.SortOrder ?? int.MaxValue).ThenBy(x => x.a.SubId)
+            .Select(x => x.stat)
             .ToList();
-        list.Add(new CategoryStat(null, Uncategorized, none.Expense, none.Income, none.Count));
-        return list;
     }
 
     /// <summary>CSV 檔名：records_{me|u{id}|all}_{from}-{to}.csv</summary>
@@ -226,7 +183,7 @@ public class ReportService(IAppDb db, AppTime? time = null)
         return $"records_{scope}_{DateRange.Fmt(q.From)}-{DateRange.Fmt(q.To)}.csv";
     }
 
-    public static readonly string[] CsvHeader = ["日期", "類型", "金額", "方式", "分類", "備註", "記錄人", "來源", "建立時間"];
+    public static readonly string[] CsvHeader = ["日期", "形式", "金額", "主分類", "子分類", "備註", "記錄人", "來源", "建立時間"];
 
     /// <summary>CSV 匯出：範圍與畫面一致；UTF-8 BOM、CRLF；防公式注入</summary>
     public async Task<string> BuildCsvAsync(long me, ReportQuery q, CancellationToken ct = default)
@@ -234,7 +191,7 @@ public class ReportService(IAppDb db, AppTime? time = null)
         ValidateRange(q.From, q.To);
         var rows = await Scoped(me, q)
             .Where(r => r.RecordDate >= q.From && r.RecordDate <= q.To)
-            .Include(r => r.Method).Include(r => r.Category).Include(r => r.Owner)
+            .Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Owner)
             .OrderBy(r => r.RecordDate).ThenBy(r => r.CreatedAt)
             .ToListAsync(ct);
 
@@ -248,8 +205,8 @@ public class ReportService(IAppDb db, AppTime? time = null)
                 DateRange.Fmt(r.RecordDate),
                 r.TxnType.ToLabel(),
                 r.Amount.ToString(CultureInfo.InvariantCulture),
-                CsvCell(r.Method?.Name),
-                CsvCell(r.Category?.Name),
+                CsvCell(r.MainCategory?.Name),
+                CsvCell(r.SubCategory?.Name),
                 CsvCell(r.Note),
                 CsvCell(r.Owner?.DisplayName),
                 r.Source,

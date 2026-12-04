@@ -2,7 +2,7 @@
   "name": "AllMoneyBack 記帳",
   "short_name": "記帳",
   "description": "對話式記帳",
-  "start_url": "/records",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#f9fafb",
   "theme_color": "#16a34a",

@@ -6,7 +6,7 @@
 
 | 專案 | 說明 |
 |---|---|
-| `src/AllMoneyBack.Core` | 實體、商業邏輯（記帳、報表、預算、使用者審核、方式／分類、AI 對話工具、排程工作） |
+| `src/AllMoneyBack.Core` | 實體、商業邏輯（記帳、報表、預算、使用者審核與角色、主／子分類、首頁儀表板、AI 對話工具、排程工作） |
 | `src/AllMoneyBack.Infrastructure` | EF Core `AppDbContext`、資料庫遷移、LINE／Anthropic／GCP 用戶端 |
 | `src/AllMoneyBack.Web` | ASP.NET Core MVC 頁面 + `/api/*`、LINE webhook、`/internal/jobs/*` |
 | `tools/AllMoneyBack.Migrator` | 舊 SQLite（`ledger.db`）→ PostgreSQL 一次性搬遷 |
@@ -35,7 +35,7 @@ cd src/AllMoneyBack.Web/Styles && npm ci && npm run build
 
 ### 手機 App 版面與暗色模式
 
-- 手機（< 768px）：上方 App Bar 顯示頁面標題與對話記帳按鈕，下方固定底部導覽列（紀錄／報表／垃圾桶／設定）；管理頁與登出放在「設定」頁。桌機維持上方導覽列。
+- 手機（< 768px）：上方 App Bar 顯示頁面標題與對話記帳按鈕，下方固定底部導覽列（首頁／紀錄／報表／垃圾桶／設定），登入後首頁 `/` 即為儀表板；帳號管理（主管理員）、分類維護（主管理員與管理員）與登出放在「設定」頁。桌機維持上方導覽列。
 - 顏色一律用語意 token：`bg-canvas`（頁面底色）、`bg-surface`（卡片／面板），不要再寫 `bg-white`。深色模式在 `Styles/site.css` 只換 token（含灰階反轉與淡色底），元件不用另寫 `dark:`。
 - 主題由 `wwwroot/js/theme.js` 在 `<head>` 同步套用（`<html data-theme>`），選擇存在瀏覽器 `localStorage`（`amb.theme`），設定頁可選「跟隨系統／淺色／深色」。CSP 不允許 inline script，所以是獨立檔案。
 - 圖示用 SVG（Lucide），Razor 用 `@Icons.Svg("name")`（`Infrastructure/Icons.cs`），JS 用 `AMBIcon("name")`（`wwwroot/js/icons.js`），兩邊清單要同步；不要用 emoji 當圖示。
@@ -99,8 +99,11 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
 
 - 主管理員移轉（SA 決議 D3）：[`transfer-admin.sql`](transfer-admin.sql)。新帳號須先用 LINE 登入過一次。
 
+- 主／子分類轉換（V003，SA 3.3～3.5）：隨 `dotnet ef database update`／啟動時 Migration 執行，同一交易內核對筆數、金額、名稱，不符就整筆回滾；舊分類表改名 `zz_v003_txn_category` 保留 14 天。上線後對話上下文會清空（D24），舊 `/api/lookups`、`/api/admin/methods|categories` 已移除（D28），舊網址 `/admin/lookups` 轉到 `/admin/categories`。
+- 回退 V003：先把程式回退到 V002 版映像，再執行 `dotnet ef database update V002_QaFixes`（限 V004 刪除舊分類表之前）。
+
 ## 與 SA 規格的差異
 
 - SA 2.4 建議使用 Anthropic .NET SDK；實作改以 `HttpClient` 直接呼叫 Messages API（相依少、易於測試替身），行為與規格相同。
-- SA 15.7「業務異動與 audit_log 同一次 SaveChanges」：紀錄修改、刪除、還原與新增方式／分類，稽核內容需要資料庫產生的值（xmin 版本、識別碼），改以**同一個交易**內兩次 SaveChanges 實作，任一步失敗整筆回復，效果與規格相同。
+- SA 15.7「業務異動與 audit_log 同一次 SaveChanges」：紀錄修改、刪除、還原與新增主／子分類，稽核內容需要資料庫產生的值（xmin 版本、識別碼），改以**同一個交易**內兩次 SaveChanges 實作，任一步失敗整筆回復，效果與規格相同。
 - SA 15.7「稽核 IP 只信任 `X-Forwarded-For` 倒數第 2 個」：規格要求先在練習版印出原始 header 確認位置，GCP 尚未建立，本次未調整。

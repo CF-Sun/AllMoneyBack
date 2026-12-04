@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AllMoneyBack.Core.Services;
 
-public record UserDto(long Id, string Name, string? PictureUrl, string Role, string Status,
+public record UserDto(long Id, string Name, string? PictureUrl, string Role, string RoleLabel, string Status,
     DateTimeOffset CreatedAt, DateTimeOffset? LastLoginAt, DateTimeOffset? StatusChangedAt);
 
 public record UserOption(long Id, string Name, bool IsActive);
@@ -47,7 +47,18 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
     }
 
     public static UserDto ToDto(AppUser u) => new(u.Id, u.DisplayName, u.PictureUrl,
-        u.Role == UserRole.Admin ? "admin" : "user", StatusName(u.Status), u.CreatedAt, u.LastLoginAt, u.StatusChangedAt);
+        u.Role.ToApi(), u.Role.ToLabel(), StatusName(u.Status), u.CreatedAt, u.LastLoginAt, u.StatusChangedAt);
+
+    /// <summary>[新增] US-25：PUT role 的值只接受 manager／user（不接受 owner）</summary>
+    public static bool TryParseAssignableRole(string? s, out UserRole role)
+    {
+        switch (s?.Trim().ToLowerInvariant())
+        {
+            case "manager": role = UserRole.Manager; return true;
+            case "user": role = UserRole.User; return true;
+            default: role = UserRole.User; return false;
+        }
+    }
 
     public Task<AppUser?> FindAsync(long id, CancellationToken ct = default)
         => db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, ct);
@@ -97,13 +108,13 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
         }
         else
         {
-            var hasAdmin = await db.Users.AnyAsync(u => u.Role == UserRole.Admin, ct);
+            var hasAdmin = await db.Users.AnyAsync(u => u.Role == UserRole.Owner, ct);
             user = new AppUser
             {
                 LineUserId = lineUserId,
                 DisplayName = displayName,
                 PictureUrl = pictureUrl,
-                Role = hasAdmin ? UserRole.User : UserRole.Admin,
+                Role = hasAdmin ? UserRole.User : UserRole.Owner,
                 Status = hasAdmin ? UserStatus.Pending : UserStatus.Active,
                 StatusChangedAt = hasAdmin ? null : now,
                 LastLoginAt = now,
@@ -136,7 +147,7 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
         var owners = db.Records.Select(r => r.OwnerUserId).Distinct();
         var list = await db.Users.AsNoTracking()
             .Where(u => u.Status == UserStatus.Active || owners.Contains(u.Id))
-            .OrderBy(u => u.Role).ThenBy(u => u.CreatedAt)
+            .OrderBy(u => u.Role == UserRole.Owner ? 0 : 1).ThenBy(u => u.CreatedAt) // [調整] role 3 會排到 2 後面，改「主管理員優先」
             .Select(u => new UserOption(u.Id, u.DisplayName, u.Status == UserStatus.Active))
             .ToListAsync(ct);
         return list;
@@ -164,7 +175,7 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
 
         var now = time.UtcNow;
         var affected = await db.Users
-            .Where(u => u.Id == targetId && u.Role == UserRole.User && expected.Contains(u.Status))
+            .Where(u => u.Id == targetId && u.Role != UserRole.Owner && expected.Contains(u.Status)) // [調整] 管理員也可停用／啟用，不改角色（D31）
             .ExecuteUpdateAsync(s => s
                 .SetProperty(u => u.Status, next)
                 .SetProperty(u => u.StatusChangedAt, now)
@@ -179,6 +190,41 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
 
         var after = await db.Users.AsNoTracking().FirstAsync(u => u.Id == targetId, ct);
         return ToDto(after);
+    }
+
+    /// <summary>
+    /// [新增] 主管理員指派或取消管理員（US-25，SA 2.6）。條件式 UPDATE；已是該角色回 200 不寫稽核（X20）。
+    /// </summary>
+    public async Task<UserDto> ChangeRoleAsync(long actorId, long targetId, UserRole role, CancellationToken ct = default)
+    {
+        if (role is not (UserRole.Manager or UserRole.User))
+            throw AppException.Validation("角色需為 manager 或 user", new Dictionary<string, string> { ["role"] = "角色需為 manager 或 user" });
+        if (actorId == targetId)
+            throw new AppException(ErrorCodes.CannotChangeSelf, 422, "主管理員的角色不能變更");
+
+        var now = time.UtcNow;
+        return await DbTx.RunAsync(db, async () =>
+        {
+            var affected = await db.Users
+                .Where(u => u.Id == targetId && u.Status == UserStatus.Active && u.Role != UserRole.Owner && u.Role != role)
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.Role, role).SetProperty(u => u.UpdatedAt, now), ct);
+            var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == targetId, ct)
+                         ?? throw AppException.NotFound("找不到該使用者");
+            if (affected == 1)
+            {
+                var from = role == UserRole.Manager ? UserRole.User : UserRole.Manager;
+                audit.Add(actorId, AuditSources.Web, "USER_ROLE_CHANGE", "app_user", targetId.ToString(),
+                    new { role = from.ToApi() }, new { role = role.ToApi() });
+                await db.SaveChangesAsync(ct);
+                return ToDto(target);
+            }
+
+            if (target.Role == UserRole.Owner)
+                throw new AppException(ErrorCodes.CannotChangeSelf, 422, "主管理員的角色不能變更");
+            if (target.Status != UserStatus.Active)
+                throw new AppException(ErrorCodes.InvalidStateTransition, 409, "只能指派給已開通的使用者");
+            return ToDto(target); // 已是該角色：冪等
+        }, ct);
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

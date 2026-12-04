@@ -13,8 +13,8 @@ public record RecordDto(
     string Date,
     int Amount,
     string Type,
-    LookupRef Method,
-    LookupRef? Category,
+    CategoryRef MainCategory,
+    CategoryRef? SubCategory,
     string? Note,
     string Source,
     OwnerRef Owner,
@@ -35,20 +35,21 @@ public record RecordSummary(int Count, long TotalExpense, long TotalIncome);
 
 public record RecordListResult(IReadOnlyList<RecordDto> Items, IReadOnlyList<DailyTotal> DailyTotals);
 
-/// <summary>列表篩選。CategoryId 搭配 UncategorizedOnly 表示「未分類」</summary>
+/// <summary>列表篩選。SubNoneOnly 表示「未選子分類」</summary>
 public record RecordFilter
 {
     public DateOnly? From { get; init; }
     public DateOnly? To { get; init; }
     public TxnType? Type { get; init; }
-    public int? MethodId { get; init; }
-    public int? CategoryId { get; init; }
-    public bool UncategorizedOnly { get; init; }
+    public int? MainCategoryId { get; init; }
+    public int? SubCategoryId { get; init; }
+    public bool SubNoneOnly { get; init; }
 
-    /// <summary>方式 id 任一符合（對話記帳依名稱查詢時，同名可能對到支出與收入兩個 id）</summary>
-    public IReadOnlyCollection<int>? MethodIds { get; init; }
+    /// <summary>主分類 id 任一符合（對話記帳依名稱查詢時，同名可能對到支出與收入兩個 id）</summary>
+    public IReadOnlyCollection<int>? MainCategoryIds { get; init; }
 
-    public IReadOnlyCollection<int>? CategoryIds { get; init; }
+    /// <summary>子分類 id 任一符合（同名子分類可能在多個主分類底下，T6）</summary>
+    public IReadOnlyCollection<int>? SubCategoryIds { get; init; }
     public long? OwnerId { get; init; }
     public string? Keyword { get; init; }
     public int? Limit { get; init; }
@@ -61,10 +62,10 @@ public record RecordCreate
     public int Amount { get; init; }
     public TxnType Type { get; init; } = TxnType.Expense;
 
-    /// <summary>null = 使用該類型排序第一個啟用中的方式（對話記帳的預設值）</summary>
-    public int? MethodId { get; init; }
+    /// <summary>null = 使用該形式排序第一個啟用中的主分類（只給對話記帳用；網站表單必填）</summary>
+    public int? MainCategoryId { get; init; }
 
-    public int? CategoryId { get; init; }
+    public int? SubCategoryId { get; init; }
     public string? Note { get; init; }
 
     /// <summary>[新增] 冪等鍵（POST Idempotency-Key，SA 15.5）；null 表示不檢查</summary>
@@ -77,9 +78,9 @@ public record RecordPatch
     public DateOnly? Date { get; init; }
     public int? Amount { get; init; }
     public TxnType? Type { get; init; }
-    public int? MethodId { get; init; }
-    public bool SetCategory { get; init; }
-    public int? CategoryId { get; init; }
+    public int? MainCategoryId { get; init; }
+    public bool SetSubCategory { get; init; }
+    public int? SubCategoryId { get; init; }
     public bool SetNote { get; init; }
     public string? Note { get; init; }
 
@@ -99,8 +100,10 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         DateRange.Fmt(r.RecordDate),
         r.Amount,
         r.TxnType.ToApi(),
-        new LookupRef(r.MethodId, r.Method?.Name ?? "", r.Method?.IsActive ?? false),
-        r.CategoryId is null ? null : new LookupRef(r.CategoryId.Value, r.Category?.Name ?? "", r.Category?.IsActive ?? false),
+        new CategoryRef(r.MainCategoryId, r.MainCategory?.Name ?? "", r.MainCategory?.IsActive ?? false),
+        // 子分類的 isActive 回「可選」狀態：本身與主分類都啟用（SA 8.2）
+        r.SubCategoryId is null ? null : new CategoryRef(r.SubCategoryId.Value, r.SubCategory?.Name ?? "",
+            CategoryService.IsSelectable(r.SubCategory?.IsActive ?? false, r.MainCategory?.IsActive ?? false)),
         r.Note,
         r.Source,
         new OwnerRef(r.OwnerUserId, r.Owner?.DisplayName ?? "", r.Owner?.Status == UserStatus.Active),
@@ -111,7 +114,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         r.DeletedAt);
 
     private IQueryable<LedgerRecord> WithRefs() =>
-        db.Records.AsNoTracking().Include(r => r.Method).Include(r => r.Category).Include(r => r.Owner);
+        db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Owner);
 
     /// <summary>查詢（所有人；可依人篩選，US-06）</summary>
     public async Task<RecordListResult> QueryAsync(long me, RecordFilter f, CancellationToken ct = default)
@@ -151,11 +154,11 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         if (f.From is { } from) q = q.Where(r => r.RecordDate >= from);
         if (f.To is { } to) q = q.Where(r => r.RecordDate <= to);
         if (f.Type is { } type) q = q.Where(r => r.TxnType == type);
-        if (f.MethodId is { } mid) q = q.Where(r => r.MethodId == mid);
-        if (f.UncategorizedOnly) q = q.Where(r => r.CategoryId == null);
-        else if (f.CategoryId is { } cid) q = q.Where(r => r.CategoryId == cid);
-        if (f.MethodIds is { } mids) q = q.Where(r => mids.Contains(r.MethodId));
-        if (f.CategoryIds is { } cids) q = q.Where(r => r.CategoryId != null && cids.Contains(r.CategoryId.Value));
+        if (f.MainCategoryId is { } mid) q = q.Where(r => r.MainCategoryId == mid);
+        if (f.SubNoneOnly) q = q.Where(r => r.SubCategoryId == null);
+        else if (f.SubCategoryId is { } sid) q = q.Where(r => r.SubCategoryId == sid);
+        if (f.MainCategoryIds is { } mids) q = q.Where(r => mids.Contains(r.MainCategoryId));
+        if (f.SubCategoryIds is { } sids) q = q.Where(r => r.SubCategoryId != null && sids.Contains(r.SubCategoryId.Value));
         if (f.OwnerId is { } oid) q = q.Where(r => r.OwnerUserId == oid);
         if (!string.IsNullOrWhiteSpace(f.Keyword))
         {
@@ -195,9 +198,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         var note = NormalizeNote(input.Note);
         if (!RecordSources.All.Contains(source)) throw AppException.Validation("來源不正確");
 
-        var methodId = input.MethodId ?? await DefaultMethodIdAsync(input.Type, ct);
-        await EnsureLookupAsync(LookupKind.Method, methodId, input.Type, null, ct);
-        if (input.CategoryId is { } cid) await EnsureLookupAsync(LookupKind.Category, cid, input.Type, null, ct);
+        var mainId = input.MainCategoryId ?? await DefaultMainCategoryIdAsync(input.Type, ct);
+        await EnsureCategoriesAsync(input.Type, mainId, input.SubCategoryId, null, null, ct);
 
         var now = time.UtcNow;
         var rec = new LedgerRecord
@@ -207,8 +209,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             RecordDate = input.Date ?? time.Today,
             Amount = input.Amount,
             TxnType = input.Type,
-            MethodId = methodId,
-            CategoryId = input.CategoryId,
+            MainCategoryId = mainId,
+            SubCategoryId = input.SubCategoryId,
             Note = note,
             Source = source,
             ClientRequestId = input.ClientRequestId,
@@ -227,6 +229,11 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             var first = await FindByClientRequestAsync(me, dupKey, ct);
             if (first is not null) return (first, true);
             throw;
+        }
+        catch (DbUpdateException ex) when (DbErrors.IsForeignKeyViolation(ex))
+        {
+            // 並發刪除或改動主／子分類（資料庫複合 FK，SA 2.2）
+            throw AppException.LookupInvalid();
         }
         finally
         {
@@ -270,33 +277,28 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             var date = p.Date ?? rec.RecordDate;
             var note = p.SetNote ? NormalizeNote(p.Note) : rec.Note;
 
-            // 方式：有指定就檢查（允許等於原值，即使已停用）；類型改了但沒指定方式 → 用新類型的預設方式
-            int methodId;
-            if (p.MethodId is { } mid) methodId = mid;
-            else if (typeChanged) methodId = await DefaultMethodIdAsync(newType, ct);
-            else methodId = rec.MethodId;
-            await EnsureLookupAsync(LookupKind.Method, methodId, newType, typeChanged ? null : rec.MethodId, ct);
+            // 主分類：有指定就用指定；改了形式但沒指定 → 新形式同名且啟用的，找不到用新形式預設主分類（D25）
+            int mainId;
+            if (p.MainCategoryId is { } mid) mainId = mid;
+            else if (typeChanged) mainId = await SameNameMainAsync(newType, before.MainCategory.Name, ct) ?? await DefaultMainCategoryIdAsync(newType, ct);
+            else mainId = rec.MainCategoryId;
 
-            // 分類：有指定就用指定；類型改了但沒指定 → 找新類型同名的啟用分類，找不到就未分類
-            int? categoryId;
-            if (p.SetCategory) categoryId = p.CategoryId;
-            else if (typeChanged && before.Category is { } oldCat)
-            {
-                var lower = oldCat.Name.ToLower();
-                categoryId = await db.Categories.Where(c => c.TxnType == newType && c.IsActive && c.Name.ToLower() == lower)
-                    .Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
-            }
-            else categoryId = rec.CategoryId;
-            if (categoryId is { } cid)
-                await EnsureLookupAsync(LookupKind.Category, cid, newType, typeChanged ? null : rec.CategoryId, ct);
+            // 子分類：有指定就用指定；主分類變了但沒指定 → 新主分類底下同名且可選的，找不到就清空（D25）
+            int? subId;
+            if (p.SetSubCategory) subId = p.SubCategoryId;
+            else if (mainId != rec.MainCategoryId)
+                subId = before.SubCategory is { } oldSub ? await SameNameSubAsync(mainId, oldSub.Name, ct) : null;
+            else subId = rec.SubCategoryId;
+
+            await EnsureCategoriesAsync(newType, mainId, subId, typeChanged ? null : rec.MainCategoryId, typeChanged ? null : rec.SubCategoryId, ct);
 
             // 2. 全部通過才賦值
             rec.Amount = amount;
             rec.RecordDate = date;
             rec.Note = note;
             rec.TxnType = newType;
-            rec.MethodId = methodId;
-            rec.CategoryId = categoryId;
+            rec.MainCategoryId = mainId;
+            rec.SubCategoryId = subId;
             rec.UpdatedAt = time.UtcNow;
 
             // 3. 異動與稽核同一個交易
@@ -309,6 +311,10 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
                 catch (DbUpdateConcurrencyException)
                 {
                     throw AppException.Concurrency();
+                }
+                catch (DbUpdateException ex) when (DbErrors.IsForeignKeyViolation(ex))
+                {
+                    throw AppException.LookupInvalid();
                 }
 
                 db.ClearTracker();
@@ -388,24 +394,43 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         return (n, e);
     }
 
-    /// <summary>該類型排序第一個啟用中的方式（搬遷後現金排第一，行為與現行預設現金一致）</summary>
-    public async Task<int> DefaultMethodIdAsync(TxnType type, CancellationToken ct = default)
+    /// <summary>該形式排序第一個啟用中的主分類（只給對話記帳用，Q1；網站表單必填）</summary>
+    public async Task<int> DefaultMainCategoryIdAsync(TxnType type, CancellationToken ct = default)
     {
-        var id = await db.Methods.Where(m => m.TxnType == type && m.IsActive)
+        var id = await db.MainCategories.Where(m => m.TxnType == type && m.IsActive)
             .OrderBy(m => m.SortOrder).ThenBy(m => m.Id).Select(m => (int?)m.Id).FirstOrDefaultAsync(ct);
-        return id ?? throw AppException.LookupInvalid($"「{type.ToLabel()}」沒有啟用中的方式，請主管理員先到維護頁新增");
+        return id ?? throw AppException.LookupInvalid($"「{type.ToLabel()}」沒有啟用中的主分類，請管理員先到分類維護頁新增");
+    }
+
+    private Task<int?> SameNameMainAsync(TxnType type, string name, CancellationToken ct)
+    {
+        var lower = name.ToLower();
+        return db.MainCategories.Where(m => m.TxnType == type && m.IsActive && m.Name.ToLower() == lower)
+            .Select(m => (int?)m.Id).FirstOrDefaultAsync(ct);
+    }
+
+    private Task<int?> SameNameSubAsync(int mainId, string name, CancellationToken ct)
+    {
+        var lower = name.ToLower();
+        return db.SubCategories.Where(s => s.MainCategoryId == mainId && s.IsActive && s.MainCategory!.IsActive && s.Name.ToLower() == lower)
+            .Select(s => (int?)s.Id).FirstOrDefaultAsync(ct);
     }
 
     /// <summary>
-    /// 方式／分類必須存在、類型相符，且「啟用中」或「等於這筆紀錄原本的值」（SA 5.3、D7）。
+    /// 主／子分類驗證（SA 2.2、D21）：
+    /// 主分類必須存在、形式相符，且啟用中或等於原值；
+    /// 子分類必須屬於該主分類（否則 SUBCATEGORY_MISMATCH），且等於原值，或本身與主分類都啟用。
     /// </summary>
-    private async Task EnsureLookupAsync(LookupKind kind, int id, TxnType type, int? originalId, CancellationToken ct)
+    private async Task EnsureCategoriesAsync(TxnType type, int mainId, int? subId, int? origMainId, int? origSubId, CancellationToken ct)
     {
-        LookupItem? item = kind == LookupKind.Method
-            ? await db.Methods.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct)
-            : await db.Categories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (item is null || item.TxnType != type || (!item.IsActive && originalId != id))
-            throw AppException.LookupInvalid($"{LookupService.Label(kind)}已停用，或與收支類型不符");
+        var main = await db.MainCategories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == mainId, ct);
+        if (main is null || main.TxnType != type || (!main.IsActive && origMainId != mainId))
+            throw AppException.LookupInvalid();
+        if (subId is not { } sid) return;
+
+        var sub = await db.SubCategories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == sid, ct) ?? throw AppException.LookupInvalid();
+        if (sub.MainCategoryId != mainId) throw AppException.SubcategoryMismatch();
+        if (origSubId != sid && !CategoryService.IsSelectable(sub.IsActive, main.IsActive)) throw AppException.LookupInvalid();
     }
 
     private async Task<RecordDto?> LoadAsync(Guid id, long me, CancellationToken ct)

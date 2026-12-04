@@ -17,12 +17,12 @@ public partial class WebIntegrationTests
         using var c = await ApprovedUserAsync("Uv11_ver", "V11 版本");
         var id = await CreateRecordAsync(c, "原備註");
         var token = await CsrfAsync(c);
-        var methodId = await FirstMethodIdAsync(c);
+        var mainCategoryId = await FirstMainIdAsync(c);
 
         var noVersion = await SendJsonAsync(c, HttpMethod.Put, $"/api/records/{id}",
-            new { date = "2026-12-10", amount = 999, type = "expense", methodId, note = "改了" }, token);
+            new { date = "2026-12-10", amount = 999, type = "expense", mainCategoryId, note = "改了" }, token);
         var badVersion = await SendJsonAsync(c, HttpMethod.Put, $"/api/records/{id}",
-            new { date = "2026-12-10", amount = 999, type = "expense", methodId, note = "改了", version = "abc" }, token);
+            new { date = "2026-12-10", amount = 999, type = "expense", mainCategoryId, note = "改了", version = "abc" }, token);
         var noVersionJson = JsonNode.Parse(await noVersion.Content.ReadAsStringAsync())!;
 
         Assert.Multiple(async () =>
@@ -42,14 +42,14 @@ public partial class WebIntegrationTests
     {
         using var c = await ApprovedUserAsync("Uv11_idem", "V11 冪等");
         var token = await CsrfAsync(c);
-        var methodId = await FirstMethodIdAsync(c);
+        var mainCategoryId = await FirstMainIdAsync(c);
         var key = Guid.NewGuid().ToString();
 
         HttpRequestMessage Post(string idemKey)
         {
             var req = new HttpRequestMessage(HttpMethod.Post, "/api/records")
             {
-                Content = JsonContent.Create(new { date = "2026-12-10", amount = 77, type = "expense", methodId, note = "冪等測試" }),
+                Content = JsonContent.Create(new { date = "2026-12-10", amount = 77, type = "expense", mainCategoryId, note = "冪等測試" }),
             };
             req.Headers.Add("RequestVerificationToken", token);
             req.Headers.Add("Idempotency-Key", idemKey);

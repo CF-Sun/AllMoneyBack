@@ -14,23 +14,26 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
     [HttpGet("records")]
     public async Task<IActionResult> List(
         [FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? type,
-        [FromQuery] int? methodId, [FromQuery] string? categoryId, [FromQuery] long? ownerId,
+        [FromQuery] int? mainCategoryId, [FromQuery] string? subCategoryId, [FromQuery] long? ownerId,
         [FromQuery] string? keyword, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
-        var uncategorized = categoryId == "none";
-        int? cid = null;
-        if (!uncategorized && !string.IsNullOrWhiteSpace(categoryId))
-            cid = int.TryParse(categoryId, out var c) ? c : throw AppException.Validation("categoryId 格式錯誤");
+        // subCategoryId=none：該主分類下沒選子分類的紀錄，必須同時帶 mainCategoryId（SA 4.3）
+        var subNone = subCategoryId == "none";
+        if (subNone && mainCategoryId is null)
+            throw AppException.Validation("選「未選子分類」時必須指定主分類", new Dictionary<string, string> { ["subCategoryId"] = "需同時指定主分類" });
+        int? sid = null;
+        if (!subNone && !string.IsNullOrWhiteSpace(subCategoryId))
+            sid = int.TryParse(subCategoryId, out var c) ? c : throw AppException.Validation("subCategoryId 格式錯誤");
 
         var result = await records.QueryAsync(me.Id, new RecordFilter
         {
             From = ApiHelpers.ParseOptionalDate(from, "from"),
             To = ApiHelpers.ParseOptionalDate(to, "to"),
             Type = ApiHelpers.ParseOptionalType(type),
-            MethodId = methodId,
-            CategoryId = cid,
-            UncategorizedOnly = uncategorized,
+            MainCategoryId = mainCategoryId,
+            SubCategoryId = sid,
+            SubNoneOnly = subNone,
             OwnerId = ownerId,
             Keyword = keyword is { Length: > 100 } ? keyword[..100] : keyword,
         }, ct);
@@ -61,8 +64,8 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
             Date = ApiHelpers.ParseDate(req.Date, "date"),
             Amount = req.Amount!.Value,
             Type = ApiHelpers.ParseType(req.Type),
-            MethodId = req.MethodId!.Value,
-            CategoryId = req.CategoryId,
+            MainCategoryId = req.MainCategoryId!.Value,
+            SubCategoryId = req.SubCategoryId,
             Note = req.Note,
             ClientRequestId = key,
         }, RecordSources.WebForm, ct);
@@ -91,9 +94,9 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
             Date = ApiHelpers.ParseDate(req.Date, "date"),
             Amount = req.Amount!.Value,
             Type = ApiHelpers.ParseType(req.Type),
-            MethodId = req.MethodId!.Value,
-            SetCategory = true,
-            CategoryId = req.CategoryId,
+            MainCategoryId = req.MainCategoryId!.Value,
+            SetSubCategory = true,
+            SubCategoryId = req.SubCategoryId,
             SetNote = true,
             Note = req.Note,
             Version = version,

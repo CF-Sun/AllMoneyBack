@@ -1,9 +1,9 @@
-// 報表：範圍（我自己／指定某人／全部人合計）、統計卡片、分類統計、方式圓餅圖、趨勢長條圖、CSV、列印。只能看，不提供任何編輯入口。
+// 報表：範圍（我自己／指定某人／全部人合計）、統計卡片、子分類統計、主分類圓餅圖、趨勢長條圖、CSV、列印。只能看，不提供任何編輯入口。
 (function () {
   "use strict";
-  const { api, esc, money, pad, today, toast } = window.AMB;
+  const { api, esc, money, pad, today, toast, chartColors: PIE_COLORS } = window.AMB;
   const $ = (id) => document.getElementById(id);
-  const PIE_COLORS = ["#22c55e", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#64748b", "#ec4899"];
+  const TYPE_LABEL = { expense: "支出", income: "收入" };
 
   // [調整] BUG-14：快捷區間以後端回傳的台北日期（AMB.today()）為基準，用 UTC 計算日期，不受瀏覽器時區影響
   function ymd(y, m, d) {
@@ -111,31 +111,32 @@
         ${card("總筆數", `${r.count} 筆`, "text-gray-800")}
       </div>
       <section class="rounded-2xl bg-surface p-4 shadow-sm">
-        <h3 class="mb-3 font-semibold text-gray-700">分類統計</h3>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          ${r.byCategory
-            .map((c) => {
-              const n = c.income - c.expense;
-              return `<div class="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                <div class="flex items-center justify-between">
-                  <span class="rounded px-2 py-0.5 text-sm font-semibold ${c.categoryId === null ? "bg-gray-200 text-gray-600" : "bg-indigo-100 text-indigo-700"}">${esc(c.name)}</span>
-                  <span class="text-xs text-gray-400">${c.count} 筆</span>
-                </div>
-                <div class="mt-2 flex justify-between text-sm"><span class="text-gray-500">支出</span><span class="font-semibold text-red-500">${money(c.expense)}</span></div>
-                <div class="flex justify-between text-sm"><span class="text-gray-500">收入</span><span class="font-semibold text-green-600">${money(c.income)}</span></div>
-                <div class="mt-1 flex justify-between border-t border-gray-200 pt-1 text-sm"><span class="text-gray-500">淨額</span>
-                  <span class="font-bold ${n >= 0 ? "text-green-600" : "text-red-500"}">${n >= 0 ? "+" : "-"}${money(Math.abs(n))}</span></div>
-              </div>`;
-            })
-            .join("")}
-        </div>
+        <h3 class="mb-3 font-semibold text-gray-700">子分類統計</h3>
+        ${
+          r.bySubCategory.length === 0
+            ? '<p class="py-6 text-center text-sm text-gray-400">期間內無資料</p>'
+            : `<div class="overflow-x-auto"><table class="w-full text-sm">
+          <thead><tr class="border-b border-gray-200 text-left text-xs text-gray-500">
+            <th class="py-2 pr-2 font-medium">形式</th><th class="py-2 pr-2 font-medium">主分類</th><th class="py-2 pr-2 font-medium">子分類</th>
+            <th class="py-2 pr-2 text-right font-medium">筆數</th><th class="py-2 text-right font-medium">金額</th></tr></thead>
+          <tbody class="divide-y divide-gray-100">${r.bySubCategory
+            .map(
+              (c) => `<tr>
+              <td class="py-2 pr-2 whitespace-nowrap">${TYPE_LABEL[c.type]}</td>
+              <td class="py-2 pr-2">${esc(c.mainName)}</td>
+              <td class="py-2 pr-2 ${c.subCategoryId === null ? "text-gray-400" : ""}">${esc(c.subName)}${c.isActive ? "" : "（已停用）"}</td>
+              <td class="py-2 pr-2 text-right text-gray-500">${c.count}</td>
+              <td class="py-2 text-right font-semibold ${c.type === "income" ? "text-green-600" : "text-red-500"}">${money(c.amount)}</td></tr>`
+            )
+            .join("")}</tbody></table></div>`
+        }
       </section>
     </div>`;
 
     $("report-charts").classList.remove("hidden");
     $("trend-title").textContent = `支出趨勢（${r.trendUnit === "day" ? "按日" : "按月"}）`;
 
-    const pieData = r.byMethod.filter((m) => m.amount > 0);
+    const pieData = r.byMainCategory.filter((m) => m.amount > 0);
     $("pie-empty").classList.toggle("hidden", pieData.length > 0);
     $("pie").parentElement.classList.toggle("hidden", pieData.length === 0);
     if (pieChart) pieChart.destroy();
@@ -143,7 +144,7 @@
       pieChart = new window.Chart($("pie"), {
         type: "pie",
         data: {
-          labels: pieData.map((m) => `${m.name} ${Math.round((m.amount / r.totalExpense) * 100)}%`),
+          labels: pieData.map((m) => `${m.name}${m.isActive ? "" : "（已停用）"} ${Math.round((m.amount / r.totalExpense) * 100)}%`),
           datasets: [{ data: pieData.map((m) => m.amount), backgroundColor: pieData.map((_, i) => PIE_COLORS[i % PIE_COLORS.length]), borderColor: theme.surface, borderWidth: 2 }],
         },
         options: {
