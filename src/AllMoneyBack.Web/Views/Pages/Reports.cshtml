@@ -1,35 +1,43 @@
 @model AppUser
-<div class="no-print mb-4 flex flex-wrap items-center gap-2">
-    <select id="scope" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none">
-        <option value="me">我自己</option>
-        <option value="user">指定某人</option>
-        <option value="all">全部人合計</option>
-    </select>
-    <select id="scope-user" class="hidden rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"></select>
-    <div id="quick" class="flex flex-wrap gap-2"></div>
-    <div class="flex items-center gap-1 rounded-lg bg-white px-2 py-1 shadow-sm">
-        <input type="date" id="from" class="rounded px-1 py-0.5 text-sm focus:outline-none" />
-        <span class="text-gray-400">~</span>
-        <input type="date" id="to" class="rounded px-1 py-0.5 text-sm focus:outline-none" />
-        <button type="button" id="apply" class="rounded bg-gray-800 px-2.5 py-1 text-sm text-white hover:bg-gray-700">查詢</button>
+<div class="no-print mb-4 space-y-3 md:flex md:flex-wrap md:items-center md:gap-2 md:space-y-0">
+    <div class="flex gap-2">
+        <label class="sr-only" for="scope">報表範圍</label>
+        <select id="scope" class="h-11 min-w-0 flex-1 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:flex-none">
+            <option value="me">我自己</option>
+            <option value="user">指定某人</option>
+            <option value="all">全部人合計</option>
+        </select>
+        <label class="sr-only" for="scope-user">選擇人員</label>
+        <select id="scope-user" class="hidden h-11 min-w-0 flex-1 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:flex-none"></select>
+        <a id="export" href="#" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface text-gray-600 shadow-sm hover:bg-gray-50 md:hidden" aria-label="匯出 CSV">@Icons.Svg("download", "h-5 w-5")</a>
+        <button type="button" data-print class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface text-gray-600 shadow-sm hover:bg-gray-50 md:hidden" aria-label="列印">@Icons.Svg("printer", "h-5 w-5")</button>
     </div>
-    <div class="ml-auto flex gap-2">
-        <a id="export" href="#" class="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50">⬇ 匯出 CSV</a>
-        <button type="button" id="print" class="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50">🖨 列印</button>
+    <div id="quick" class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 md:mx-0 md:px-0" role="group" aria-label="快速區間"></div>
+    <div class="flex items-center gap-1 rounded-xl bg-surface p-1 pl-2 shadow-sm">
+        <label class="sr-only" for="from">開始日期</label>
+        <input type="date" id="from" class="h-9 min-w-0 flex-1 rounded-lg px-1 text-sm focus:outline-none" />
+        <span class="text-gray-400">~</span>
+        <label class="sr-only" for="to">結束日期</label>
+        <input type="date" id="to" class="h-9 min-w-0 flex-1 rounded-lg px-1 text-sm focus:outline-none" />
+        <button type="button" id="apply" class="h-9 shrink-0 rounded-lg bg-green-600 px-4 text-sm font-medium text-white hover:bg-green-700">查詢</button>
+    </div>
+    <div class="ml-auto hidden gap-2 md:flex">
+        <a data-export href="#" class="flex h-11 items-center gap-1.5 rounded-xl bg-surface px-3 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50">@Icons.Svg("download", "h-4 w-4") 匯出 CSV</a>
+        <button type="button" data-print class="flex h-11 items-center gap-1.5 rounded-xl bg-surface px-3 text-sm font-medium text-gray-600 shadow-sm hover:bg-gray-50">@Icons.Svg("printer", "h-4 w-4") 列印</button>
     </div>
 </div>
 
 <div id="report-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>
 
 <div id="report-charts" class="mt-4 hidden grid gap-4 lg:grid-cols-2">
-    <section class="rounded-xl bg-white p-4 shadow-sm">
+    <section class="rounded-2xl bg-surface p-4 shadow-sm">
         <h3 class="mb-2 font-semibold text-gray-700">方式占比（支出）</h3>
-        <div class="relative h-64"><canvas id="pie"></canvas></div>
+        <div class="relative h-64"><canvas id="pie" role="img" aria-label="各支付方式支出占比圓餅圖"></canvas></div>
         <p id="pie-empty" class="hidden py-10 text-center text-sm text-gray-400">期間內無支出資料</p>
     </section>
-    <section class="rounded-xl bg-white p-4 shadow-sm">
+    <section class="rounded-2xl bg-surface p-4 shadow-sm">
         <h3 id="trend-title" class="mb-2 font-semibold text-gray-700">支出趨勢</h3>
-        <div class="relative h-64"><canvas id="trend"></canvas></div>
+        <div class="relative h-64"><canvas id="trend" role="img" aria-label="支出趨勢長條圖"></canvas></div>
         <p id="trend-empty" class="hidden py-10 text-center text-sm text-gray-400">期間內無資料</p>
     </section>
 </div>

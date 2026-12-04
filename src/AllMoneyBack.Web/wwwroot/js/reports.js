@@ -44,8 +44,8 @@
   function renderQuick() {
     $("quick").innerHTML = QUICK.map(
       ([k, label]) =>
-        `<button type="button" data-k="${k}" class="rounded-lg px-3 py-1.5 text-sm font-medium shadow-sm ${
-          state.active === k ? "bg-green-600 text-white" : "bg-white text-gray-600 hover:bg-gray-50"
+        `<button type="button" data-k="${k}" aria-pressed="${state.active === k}" class="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-medium shadow-sm transition-colors ${
+          state.active === k ? "bg-green-600 text-white" : "bg-surface text-gray-600 hover:bg-gray-50"
         }">${label}</button>`
     ).join("");
   }
@@ -60,7 +60,7 @@
     $("from").value = state.from;
     $("to").value = state.to;
     renderQuick();
-    $("export").href = `/api/reports/export?${params()}`;
+    document.querySelectorAll("#export, [data-export]").forEach((a) => (a.href = `/api/reports/export?${params()}`));
     if (state.scope === "user" && !state.userId) return;
     try {
       render(await api("GET", `/api/reports?${params()}`));
@@ -71,8 +71,8 @@
   }
 
   function card(label, value, accent, sub) {
-    return `<div class="rounded-xl bg-white p-4 shadow-sm"><div class="text-xs text-gray-400">${label}</div>
-      <div class="mt-1 text-lg font-bold ${accent}">${value}</div>${sub ? `<div class="mt-0.5 text-xs text-gray-400">${sub}</div>` : ""}</div>`;
+    return `<div class="rounded-2xl bg-surface p-4 shadow-sm"><div class="text-xs text-gray-500">${label}</div>
+      <div class="mt-1 text-xl font-bold ${accent}">${value}</div>${sub ? `<div class="mt-0.5 text-xs text-gray-500">${sub}</div>` : ""}</div>`;
   }
 
   function scopeLabel(r) {
@@ -84,11 +84,25 @@
     return "我自己";
   }
 
+  let last = null;
+  // 圖表顏色依目前主題（深色時文字、格線改淺）
+  function chartTheme() {
+    const css = getComputedStyle(document.documentElement);
+    const v = (n) => css.getPropertyValue(n).trim();
+    if (window.Chart) {
+      window.Chart.defaults.color = v("--color-gray-500") || "#6b7280";
+      window.Chart.defaults.borderColor = v("--color-gray-200") || "#e5e7eb";
+    }
+    return { surface: v("--color-surface") || "#fff" };
+  }
+
   function render(r) {
+    last = r;
+    const theme = chartTheme();
     const change = r.previous.changePct === null ? "上期無資料" : `較上期 ${r.previous.changePct >= 0 ? "▲" : "▼"} ${Math.abs(r.previous.changePct)}%`;
     const net = r.net;
     $("report-body").innerHTML = `<div class="space-y-4">
-      <p class="text-sm text-gray-500">範圍：${scopeLabel(r)}　統計期間：${esc(r.from)} ~ ${esc(r.to)}</p>
+      <p class="px-1 text-xs text-gray-500 md:text-sm">範圍：${scopeLabel(r)}　統計期間：${esc(r.from)} ~ ${esc(r.to)}</p>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-5">
         ${card("總支出", money(r.totalExpense), "text-red-500", change)}
         ${card("總收入", money(r.totalIncome), "text-green-600")}
@@ -96,13 +110,13 @@
         ${card("日均支出", money(r.dailyAvgExpense), "text-gray-800")}
         ${card("總筆數", `${r.count} 筆`, "text-gray-800")}
       </div>
-      <section class="rounded-xl bg-white p-4 shadow-sm">
+      <section class="rounded-2xl bg-surface p-4 shadow-sm">
         <h3 class="mb-3 font-semibold text-gray-700">分類統計</h3>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           ${r.byCategory
             .map((c) => {
               const n = c.income - c.expense;
-              return `<div class="rounded-lg border border-gray-100 bg-gray-50 p-3">
+              return `<div class="rounded-xl border border-gray-100 bg-gray-50 p-3">
                 <div class="flex items-center justify-between">
                   <span class="rounded px-2 py-0.5 text-sm font-semibold ${c.categoryId === null ? "bg-gray-200 text-gray-600" : "bg-indigo-100 text-indigo-700"}">${esc(c.name)}</span>
                   <span class="text-xs text-gray-400">${c.count} 筆</span>
@@ -130,9 +144,12 @@
         type: "pie",
         data: {
           labels: pieData.map((m) => `${m.name} ${Math.round((m.amount / r.totalExpense) * 100)}%`),
-          datasets: [{ data: pieData.map((m) => m.amount), backgroundColor: pieData.map((_, i) => PIE_COLORS[i % PIE_COLORS.length]) }],
+          datasets: [{ data: pieData.map((m) => m.amount), backgroundColor: pieData.map((_, i) => PIE_COLORS[i % PIE_COLORS.length]), borderColor: theme.surface, borderWidth: 2 }],
         },
-        options: { maintainAspectRatio: false, plugins: { tooltip: { callbacks: { label: (c) => money(c.raw) } } } },
+        options: {
+          maintainAspectRatio: false,
+          plugins: { legend: { position: "bottom", labels: { boxWidth: 12, padding: 12 } }, tooltip: { callbacks: { label: (c) => money(c.raw) } } },
+        },
       });
     }
 
@@ -145,11 +162,11 @@
         type: "bar",
         data: {
           labels: r.trend.map((t) => t.label),
-          datasets: [{ label: "支出", data: r.trend.map((t) => t.expense), backgroundColor: "#ef4444", borderRadius: 3 }],
+          datasets: [{ label: "支出", data: r.trend.map((t) => t.expense), backgroundColor: "#ef4444", borderRadius: 4, maxBarThickness: 28 }],
         },
         options: {
           maintainAspectRatio: false,
-          scales: { x: { grid: { display: false } }, y: { ticks: { callback: (v) => money(v) } } },
+          scales: { x: { grid: { display: false }, ticks: { autoSkip: true, maxRotation: 0 } }, y: { ticks: { callback: (v) => money(v) } } },
           plugins: { tooltip: { callbacks: { label: (c) => money(c.raw) } } },
         },
       });
@@ -192,7 +209,8 @@
     Object.assign(state, { from: $("from").value, to: $("to").value, active: "" });
     void load();
   });
-  $("print").addEventListener("click", () => window.print());
+  document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
+  window.addEventListener("amb:theme", () => last && render(last));
 
   void init_();
 })();

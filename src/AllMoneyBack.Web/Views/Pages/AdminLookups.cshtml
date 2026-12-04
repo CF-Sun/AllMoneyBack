@@ -1,25 +1,25 @@
 @model AppUser
-<h1 class="mb-1 text-xl font-bold">方式與分類</h1>
-<p class="mb-4 text-sm text-gray-500">支出與收入各自一份清單。已被紀錄用到的項目只能停用、不能刪除；改名後舊紀錄會顯示新名稱。</p>
-<div class="mb-4 flex overflow-hidden rounded-lg bg-white shadow-sm">
-    <button type="button" data-kind="methods" class="kind-btn flex-1 px-4 py-2 text-sm font-medium">方式</button>
-    <button type="button" data-kind="categories" class="kind-btn flex-1 px-4 py-2 text-sm font-medium">分類</button>
+<h1 class="mb-1 hidden text-xl font-bold md:block">方式與分類</h1>
+<p class="mb-4 px-1 text-sm text-gray-500">支出與收入各自一份清單。已被紀錄用到的項目只能停用、不能刪除；改名後舊紀錄會顯示新名稱。</p>
+<div class="mb-4 flex gap-1 rounded-full bg-gray-200/70 p-1" role="group" aria-label="清單種類">
+    <button type="button" data-kind="methods" class="kind-btn h-9 flex-1 rounded-full px-4 text-sm font-medium">方式</button>
+    <button type="button" data-kind="categories" class="kind-btn h-9 flex-1 rounded-full px-4 text-sm font-medium">分類</button>
 </div>
-<div class="grid gap-4 md:grid-cols-2">
-    <section class="rounded-xl bg-white p-4 shadow-sm" data-type="expense">
+<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <section class="rounded-2xl bg-surface p-4 shadow-sm" data-type="expense">
         <h2 class="mb-3 font-semibold text-red-500">支出</h2>
         <ul class="lookup-list space-y-1.5"></ul>
         <form class="add-form mt-3 flex gap-2">
-            <input name="name" maxlength="30" placeholder="新增名稱" class="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none" />
-            <button type="submit" class="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">新增</button>
+            <input name="name" maxlength="30" placeholder="新增名稱" aria-label="新增名稱" class="h-11 min-w-0 flex-1 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none md:text-sm" />
+            <button type="submit" class="pressable h-11 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white hover:bg-green-700">新增</button>
         </form>
     </section>
-    <section class="rounded-xl bg-white p-4 shadow-sm" data-type="income">
+    <section class="rounded-2xl bg-surface p-4 shadow-sm" data-type="income">
         <h2 class="mb-3 font-semibold text-green-600">收入</h2>
         <ul class="lookup-list space-y-1.5"></ul>
         <form class="add-form mt-3 flex gap-2">
-            <input name="name" maxlength="30" placeholder="新增名稱" class="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none" />
-            <button type="submit" class="rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700">新增</button>
+            <input name="name" maxlength="30" placeholder="新增名稱" aria-label="新增名稱" class="h-11 min-w-0 flex-1 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none md:text-sm" />
+            <button type="submit" class="pressable h-11 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white hover:bg-green-700">新增</button>
         </form>
     </section>
 </div>

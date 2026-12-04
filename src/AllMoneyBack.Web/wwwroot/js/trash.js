@@ -13,20 +13,22 @@
 
   function render() {
     if (items.length === 0) {
-      body.innerHTML = '<div class="py-16 text-center text-gray-400">垃圾桶是空的 🎉</div>';
+      body.innerHTML = `<div class="flex flex-col items-center py-16 text-center text-gray-500">
+        <span class="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-400">${AMBIcon("trash", "h-7 w-7")}</span>
+        <p class="font-medium text-gray-700">垃圾桶是空的</p></div>`;
       return;
     }
     body.innerHTML =
-      '<div class="space-y-1.5">' +
+      '<div class="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-surface shadow-sm">' +
       items
         .map(
-          (r) => `<div class="flex items-center gap-3 rounded-lg bg-white px-4 py-3 shadow-sm">
+          (r) => `<div class="flex items-center gap-3 py-3 pl-4 pr-3">
         <div class="min-w-0 flex-1">
-          <div class="truncate text-sm font-medium text-gray-700">${esc(r.date)} ${esc(r.note || "（無備註）")}</div>
-          <div class="text-xs text-gray-400">${lookupLabel(r.method)}${r.category ? " · " + lookupLabel(r.category) : ""} · 刪除於 ${esc(r.deletedDate || "")} · 剩 ${daysLeft(r.deletedAt)} 天</div>
+          <div class="truncate text-[15px] font-medium text-gray-800">${esc(r.date)} ${esc(r.note || "（無備註）")}</div>
+          <div class="text-xs text-gray-500">${lookupLabel(r.method)}${r.category ? " · " + lookupLabel(r.category) : ""} · 刪除於 ${esc(r.deletedDate || "")} · 剩 ${daysLeft(r.deletedAt)} 天</div>
         </div>
         <div class="font-semibold ${r.type === "income" ? "text-green-600" : "text-gray-500"}">${r.type === "income" ? "+" : "-"}${money(r.amount)}</div>
-        <button type="button" data-id="${r.id}" class="restore-btn rounded-lg bg-green-50 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-100">復原</button>
+        <button type="button" data-id="${r.id}" class="restore-btn pressable h-10 shrink-0 rounded-full bg-green-50 px-4 text-sm font-semibold text-green-700 hover:bg-green-100">復原</button>
       </div>`
         )
         .join("") +

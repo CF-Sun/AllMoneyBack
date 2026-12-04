@@ -1,19 +1,27 @@
 <div class="no-print">
-    <button id="chat-toggle" type="button" title="對話記帳"
-            class="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-gray-900 text-2xl text-white shadow-xl transition hover:bg-gray-700">💬</button>
-    <div id="chat-panel" class="fixed bottom-24 right-4 z-50 hidden h-[28rem] w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl">
-        <div class="flex items-center gap-2 border-b border-gray-100 bg-gray-900 px-4 py-3 text-white">
-            <span>💬</span>
-            <div>
-                <div class="text-sm font-semibold">對話記帳</div>
-                <div class="text-[11px] text-gray-300">只會記到你自己的帳上</div>
+    <button id="chat-toggle" data-chat-toggle type="button" aria-label="對話記帳"
+            class="pressable fixed bottom-6 right-6 z-50 hidden h-14 w-14 items-center justify-center rounded-full bg-green-600 text-white shadow-xl hover:bg-green-700 md:flex">
+        <span class="chat-icon-open">@Icons.Svg("chat")</span>
+        <span class="chat-icon-close hidden">@Icons.Svg("x")</span>
+    </button>
+    <div id="chat-scrim" class="scrim-in fixed inset-0 z-50 hidden bg-black/40 md:hidden"></div>
+    <div id="chat-panel" role="dialog" aria-modal="true" aria-labelledby="chat-title"
+         class="sheet-in fixed inset-x-0 bottom-0 top-[max(3rem,env(safe-area-inset-top))] z-50 hidden flex-col overflow-hidden rounded-t-3xl border border-gray-200 bg-surface shadow-2xl md:inset-auto md:bottom-24 md:right-6 md:top-auto md:h-[30rem] md:w-96 md:rounded-2xl">
+        <div class="mx-auto mt-2 h-1.5 w-10 rounded-full bg-gray-300 md:hidden"></div>
+        <div class="flex items-center gap-3 border-b border-gray-100 px-4 py-3">
+            <span class="flex h-9 w-9 items-center justify-center rounded-full bg-green-50 text-green-600">@Icons.Svg("chat", "h-5 w-5")</span>
+            <div class="flex-1">
+                <div id="chat-title" class="text-sm font-semibold">對話記帳</div>
+                <div class="text-xs text-gray-500">只會記到你自己的帳上</div>
             </div>
+            <button type="button" data-chat-close class="flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100" aria-label="關閉對話">@Icons.Svg("x", "h-5 w-5")</button>
         </div>
-        <div id="chat-list" class="flex-1 space-y-2 overflow-y-auto p-3"></div>
-        <form id="chat-form" class="flex gap-2 border-t border-gray-100 p-2">
-            <input id="chat-input" autocomplete="off" maxlength="1000" placeholder="例：今天午餐現金120（可用鍵盤語音輸入）"
-                   class="flex-1 rounded-full border border-gray-200 px-4 py-2 text-sm focus:border-green-500 focus:outline-none" />
-            <button id="chat-send" type="submit" class="rounded-full bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-40">送出</button>
+        <div id="chat-list" class="flex-1 space-y-2 overflow-y-auto overscroll-contain p-3"></div>
+        <form id="chat-form" class="flex gap-2 border-t border-gray-100 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:pb-2">
+            <label for="chat-input" class="sr-only">輸入要記的帳</label>
+            <input id="chat-input" autocomplete="off" maxlength="1000" enterkeyhint="send" placeholder="例：今天午餐現金120"
+                   class="h-11 min-w-0 flex-1 rounded-full border border-gray-200 bg-gray-50 px-4 text-base focus:border-green-500 focus:outline-none md:text-sm" />
+            <button id="chat-send" type="submit" aria-label="送出" class="pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green-600 text-white hover:bg-green-700 disabled:opacity-40">@Icons.Svg("send", "h-5 w-5")</button>
         </form>
     </div>
 </div>

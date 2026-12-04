@@ -33,6 +33,13 @@ dotnet run --project src/AllMoneyBack.Web          # 啟動時自動套用資料
 cd src/AllMoneyBack.Web/Styles && npm ci && npm run build
 ```
 
+### 手機 App 版面與暗色模式
+
+- 手機（< 768px）：上方 App Bar 顯示頁面標題與對話記帳按鈕，下方固定底部導覽列（紀錄／報表／垃圾桶／設定）；管理頁與登出放在「設定」頁。桌機維持上方導覽列。
+- 顏色一律用語意 token：`bg-canvas`（頁面底色）、`bg-surface`（卡片／面板），不要再寫 `bg-white`。深色模式在 `Styles/site.css` 只換 token（含灰階反轉與淡色底），元件不用另寫 `dark:`。
+- 主題由 `wwwroot/js/theme.js` 在 `<head>` 同步套用（`<html data-theme>`），選擇存在瀏覽器 `localStorage`（`amb.theme`），設定頁可選「跟隨系統／淺色／深色」。CSP 不允許 inline script，所以是獨立檔案。
+- 圖示用 SVG（Lucide），Razor 用 `@Icons.Svg("name")`（`Infrastructure/Icons.cs`），JS 用 `AMBIcon("name")`（`wwwroot/js/icons.js`），兩邊清單要同步；不要用 emoji 當圖示。
+
 ## 設定值（環境變數）
 
 ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機密值請放 Secret Manager，不要提交。

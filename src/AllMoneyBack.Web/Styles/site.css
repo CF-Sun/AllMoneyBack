@@ -3,9 +3,203 @@
 @source "../Views";
 @source "../wwwroot/js";
 
+/* 暗色模式：<html data-theme="dark">（由 /js/theme.js 依使用者選擇或系統設定切換） */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* 語意色彩 token：元件一律用 bg-canvas（頁面底色）、bg-surface（卡片／面板），深色時只換 token */
+@theme {
+  --color-canvas: #f2f4f7;
+  --color-surface: #ffffff;
+  --color-brand: #16a34a;
+}
+
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  button,
+  a,
+  [role="button"],
+  select,
+  label[for],
+  input[type="checkbox"] {
+    touch-action: manipulation;
+  }
+  button:not(:disabled),
+  [role="button"],
+  select {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-green-500);
+    outline-offset: 2px;
+  }
+}
+
+@media screen {
+/* ===== 暗色 token（石板灰階，不用純黑；文字對比 ≥ 4.5:1） ===== */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #0b1120;
+  --color-surface: #151e2e;
+
+  /* 灰階反轉：淺灰底 → 深灰底、深灰字 → 淺灰字 */
+  --color-gray-50: #1a2436;
+  --color-gray-100: #222d42;
+  --color-gray-200: #2c384f;
+  --color-gray-300: #44516a;
+  --color-gray-400: #8b98ad;
+  --color-gray-500: #a3afc2;
+  --color-gray-600: #c3ccd9;
+  --color-gray-700: #d8dee8;
+  --color-gray-800: #e7ebf1;
+  --color-gray-900: #f3f5f8;
+  --color-gray-950: #ffffff;
+
+  /* 淡色底（標籤、提示）改成半透明色調，避免深色畫面上出現刺眼亮塊 */
+  --color-green-50: rgb(34 197 94 / 0.12);
+  --color-green-100: rgb(34 197 94 / 0.2);
+  --color-red-50: rgb(239 68 68 / 0.14);
+  --color-red-100: rgb(239 68 68 / 0.22);
+  --color-indigo-50: rgb(129 140 248 / 0.15);
+  --color-indigo-100: rgb(129 140 248 / 0.22);
+  --color-amber-100: rgb(245 158 11 / 0.18);
+}
+
+/* 深色時把彩色文字調亮（只改文字，不影響白字的彩色按鈕） */
+html[data-theme="dark"] .text-green-600,
+html[data-theme="dark"] .text-green-700 {
+  color: #4ade80;
+}
+html[data-theme="dark"] .text-red-500,
+html[data-theme="dark"] .text-red-600 {
+  color: #f87171;
+}
+html[data-theme="dark"] .text-indigo-600,
+html[data-theme="dark"] .text-indigo-700 {
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .text-amber-700 {
+  color: #fcd34d;
+}
+html[data-theme="dark"] .shadow-sm,
+html[data-theme="dark"] .shadow {
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.04);
+}
+}
+
+/* ===== App 版面：安全區與固定列 ===== */
+.app-bar {
+  padding-top: env(safe-area-inset-top);
+}
+.tab-bar {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+/* 手機：內容底部留出底部導覽列高度，避免被遮住 */
+.main-pad {
+  padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+}
+/* 手機：浮動按鈕放在底部導覽列上方 */
+.fab-pos {
+  right: 1rem;
+  bottom: calc(4.75rem + env(safe-area-inset-bottom));
+}
+.toast-pos {
+  bottom: calc(5.5rem + env(safe-area-inset-bottom));
+}
+.sheet-pad {
+  padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 48rem) {
+  .main-pad {
+    padding-bottom: 8rem;
+  }
+  .fab-pos {
+    right: 1.5rem;
+    bottom: 6rem;
+  }
+  .toast-pos {
+    bottom: 6rem;
+  }
+  .sheet-pad {
+    padding-bottom: 1.5rem;
+  }
+}
+
+.tab-item[aria-current="page"] {
+  color: var(--color-green-600);
+}
+.tab-item[aria-current="page"] .tab-icon {
+  background: var(--color-green-50);
+}
+html[data-theme="dark"] .tab-item[aria-current="page"] {
+  color: #4ade80;
+}
+
+/* 水平捲動的快捷列不顯示捲軸 */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* 按壓回饋：輕微縮放，不改變版面 */
+.pressable {
+  transition: transform 0.12s ease-out, background-color 0.15s, box-shadow 0.15s;
+}
+.pressable:active {
+  transform: scale(0.97);
+}
+
+/* 底部面板與對話框的進場動畫 */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.scrim-in {
+  animation: fade-in 0.2s ease-out;
+}
+.sheet-in {
+  animation: sheet-in 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@media (min-width: 40rem) {
+  .sheet-in {
+    animation: pop-in 0.2s ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -13,38 +207,40 @@
 input.toggle {
   appearance: none;
   position: relative;
-  width: 2.75rem;
-  height: 1.5rem;
+  flex-shrink: 0;
+  width: 3.1rem;
+  height: 1.875rem;
   border-radius: 9999px;
   background: var(--color-gray-300);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.2s;
 }
 input.toggle::after {
   content: "";
   position: absolute;
   top: 0.125rem;
   left: 0.125rem;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.625rem;
+  height: 1.625rem;
   border-radius: 9999px;
   background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
-  transition: left 0.15s;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: left 0.2s cubic-bezier(0.32, 0.72, 0, 1);
 }
 input.toggle:checked {
   background: var(--color-green-600);
 }
 input.toggle:checked::after {
-  left: 1.375rem;
+  left: 1.35rem;
 }
 
-/* 列印友善版面（照搬現行 @media print） */
+/* 列印友善版面（照搬現行 @media print），列印一律用淺色 */
 @media print {
   .no-print {
     display: none !important;
   }
   body {
-    background: #fff;
+    background: #fff !important;
+    color: #111827 !important;
   }
 }

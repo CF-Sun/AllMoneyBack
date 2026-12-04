@@ -13,16 +13,16 @@
     }
     ul.innerHTML = items
       .map(
-        (x, i) => `<li class="flex items-center gap-2 rounded-lg border border-gray-100 px-3 py-2 ${x.isActive ? "bg-white" : "bg-gray-50"}" data-id="${x.id}">
+        (x, i) => `<li class="flex items-center gap-1 rounded-xl border border-gray-100 py-1 pl-1 pr-1 ${x.isActive ? "bg-surface" : "bg-gray-50"}" data-id="${x.id}">
         <div class="flex flex-col">
-          <button type="button" class="move-btn text-xs leading-none text-gray-400 hover:text-gray-700 disabled:opacity-20" data-dir="-1" ${i === 0 ? "disabled" : ""} title="上移">▲</button>
-          <button type="button" class="move-btn text-xs leading-none text-gray-400 hover:text-gray-700 disabled:opacity-20" data-dir="1" ${i === items.length - 1 ? "disabled" : ""} title="下移">▼</button>
+          <button type="button" class="move-btn flex h-6 w-9 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-20" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="上移">${AMBIcon("chevron-up", "h-4 w-4")}</button>
+          <button type="button" class="move-btn flex h-6 w-9 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-20" data-dir="1" ${i === items.length - 1 ? "disabled" : ""} aria-label="下移">${AMBIcon("chevron-down", "h-4 w-4")}</button>
         </div>
-        <input class="name-input min-w-0 flex-1 rounded border border-transparent px-2 py-1 text-sm hover:border-gray-200 focus:border-green-500 focus:outline-none ${
+        <input class="name-input h-10 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-base md:text-sm hover:border-gray-200 focus:border-green-500 focus:outline-none ${
           x.isActive ? "" : "text-gray-400 line-through"
         }" value="${esc(x.name)}" maxlength="30" data-original="${esc(x.name)}" />
-        <button type="button" class="active-btn rounded px-2 py-1 text-xs font-medium ${x.isActive ? "bg-green-50 text-green-700" : "bg-gray-200 text-gray-500"}">${x.isActive ? "啟用中" : "已停用"}</button>
-        <button type="button" class="del-btn rounded p-1 text-gray-300 hover:bg-red-50 hover:text-red-500" title="刪除">🗑</button>
+        <button type="button" class="active-btn h-8 shrink-0 rounded-full px-2.5 text-xs font-semibold ${x.isActive ? "bg-green-50 text-green-700" : "bg-gray-200 text-gray-500"}">${x.isActive ? "啟用中" : "已停用"}</button>
+        <button type="button" class="del-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500" aria-label="刪除">${AMBIcon("trash", "h-[18px] w-[18px]")}</button>
       </li>`
       )
       .join("");
@@ -30,7 +30,8 @@
 
   async function load() {
     document.querySelectorAll(".kind-btn").forEach((b) => {
-      b.className = `kind-btn flex-1 px-4 py-2 text-sm font-medium ${b.dataset.kind === kind ? "bg-green-600 text-white" : "text-gray-600 hover:bg-gray-50"}`;
+      b.className = `kind-btn h-9 flex-1 rounded-full px-4 text-sm font-medium transition-colors ${b.dataset.kind === kind ? "bg-surface text-gray-900 shadow-sm dark:bg-gray-300" : "text-gray-500 hover:text-gray-700"}`;
+      b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
     });
     try {
       const items = await api("GET", `/api/admin/${kind}`);

@@ -1,24 +1,32 @@
 @model AppUser
-<div class="mb-4 flex flex-wrap items-center gap-2">
-    <div class="flex items-center gap-1 rounded-lg bg-white px-1 py-1 shadow-sm">
-        <button type="button" id="prev-month" class="rounded px-2 py-1 hover:bg-gray-100">◀</button>
-        <span id="month-label" class="min-w-24 text-center font-semibold"></span>
-        <button type="button" id="next-month" class="rounded px-2 py-1 hover:bg-gray-100">▶</button>
+<section class="mb-3 rounded-2xl bg-surface p-3 shadow-sm md:p-4">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <div class="flex items-center">
+            <button type="button" id="prev-month" class="flex h-11 w-11 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100" aria-label="上個月">@Icons.Svg("chevron-left", "h-5 w-5")</button>
+            <span id="month-label" class="min-w-24 whitespace-nowrap text-center text-base font-semibold" aria-live="polite"></span>
+            <button type="button" id="next-month" class="flex h-11 w-11 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100" aria-label="下個月">@Icons.Svg("chevron-right", "h-5 w-5")</button>
+        </div>
+        <div class="ml-auto flex rounded-full bg-gray-100 p-1" role="group" aria-label="檢視方式">
+            <button type="button" data-view="list" class="view-btn h-9 whitespace-nowrap rounded-full px-3.5 text-sm font-medium">列表</button>
+            <button type="button" data-view="calendar" class="view-btn h-9 whitespace-nowrap rounded-full px-3.5 text-sm font-medium">月曆</button>
+        </div>
     </div>
-    <div class="flex overflow-hidden rounded-lg bg-white shadow-sm">
-        <button type="button" data-view="list" class="view-btn px-4 py-1.5 text-sm font-medium">列表</button>
-        <button type="button" data-view="calendar" class="view-btn px-4 py-1.5 text-sm font-medium">月曆</button>
-    </div>
-    <select id="f-owner" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"><option value="">全部人</option></select>
-    <select id="f-method" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"><option value="">全部方式</option></select>
-    <select id="f-category" class="rounded-lg border-0 bg-white px-3 py-2 text-sm shadow-sm focus:outline-none"><option value="">全部分類</option></select>
-    <div class="ml-auto text-right text-sm" id="month-total"></div>
+    <div id="month-total" class="mt-2 grid grid-cols-2 gap-2"></div>
+</section>
+
+<div class="mb-4 grid grid-cols-3 gap-2 md:flex md:flex-wrap">
+    <label class="sr-only" for="f-owner">記錄人</label>
+    <select id="f-owner" class="h-11 min-w-0 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:w-40"><option value="">全部人</option></select>
+    <label class="sr-only" for="f-method">方式</label>
+    <select id="f-method" class="h-11 min-w-0 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:w-48"><option value="">全部方式</option></select>
+    <label class="sr-only" for="f-category">分類</label>
+    <select id="f-category" class="h-11 min-w-0 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:w-48"><option value="">全部分類</option></select>
 </div>
 
 <div id="records-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>
 
-<button type="button" id="add-btn" title="新增紀錄"
-        class="no-print fixed bottom-24 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-3xl text-white shadow-lg transition hover:bg-green-700">+</button>
+<button type="button" id="add-btn" aria-label="新增紀錄"
+        class="fab-pos pressable no-print fixed z-40 flex h-14 w-14 items-center justify-center rounded-2xl bg-green-600 text-white shadow-lg shadow-green-600/30 hover:bg-green-700 md:rounded-full">@Icons.Svg("plus", "h-7 w-7")</button>
 
 <div id="modal-root"></div>
 
