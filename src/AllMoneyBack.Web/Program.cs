@@ -252,8 +252,12 @@ app.Use(async (ctx, next) =>
     await next();
 });
 
-app.MapGet("/healthz", async (AppDbContext db) =>
-    await db.Database.CanConnectAsync() ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503)).AllowAnonymous();
+// [調整] 健康檢查：Cloud Run 前端會攔截 /healthz（回 Google 404，請求進不了容器），
+// 故新增 /health 為正式路徑；/healthz 保留相容（本機、內部探測仍可用）。
+static async Task<IResult> HealthCheck(AppDbContext db) =>
+    await db.Database.CanConnectAsync() ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503);
+app.MapGet("/health", HealthCheck).AllowAnonymous(); // [新增]
+app.MapGet("/healthz", HealthCheck).AllowAnonymous();
 app.MapControllers();
 
 app.Run();

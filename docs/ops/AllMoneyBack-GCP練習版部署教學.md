@@ -1,6 +1,6 @@
 # AllMoneyBack GCP 練習版部署教學（Console 圖形介面版，從零開始）
 
-- 版本：v2.1（2026-12-03）；v2.0（2026-12-02）改成在 GCP Console 畫面上點擊操作；v1.0 為指令版（2026-12-01）。v2.1 補充：Cloud SQL「免費試用執行個體」不支援自動備份與時間點復原，需先升級（第 5.1 節）
+- 版本：v2.2（2026-12-04）：程式新增 `/health` 健康檢查路徑，驗證與 uptime check 改用它；v2.1（2026-12-03）；v2.0（2026-12-02）改成在 GCP Console 畫面上點擊操作；v1.0 為指令版（2026-12-01）。v2.1 補充：Cloud SQL「免費試用執行個體」不支援自動備份與時間點復原，需先升級（第 5.1 節）
 - 對象：第一次使用 GCP 的 CfSun，照著一步一步做
 - 依據：[`docs/sa/AllMoneyBack-改版SA規格書.md`](../sa/AllMoneyBack-改版SA規格書.md) 第 3、7、9.4、14 節；[`docs/dev/README.md`](../dev/README.md)（環境變數）；CfSun 提供的「練習版」規格表
 - 區域：`asia-east1`（台灣彰化）；網域：`allmoneyback.howhan.com.tw`
@@ -621,17 +621,17 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 **驗證**：
 
 1. 服務頁面上方會顯示服務網址（`https://allmoneyback-xxxxx-de.a.run.app`），**複製並記下**（12.3 節用來確認直連被擋）。
-2. 在瀏覽器網址列貼上該網址後面加 `/auth/login`（**不要用 `/healthz`**，見下方說明），應看到網站的登入頁面（若 LINE 尚未設定，會顯示「尚未設定」之類的文字，也算成功）。直接開網址根目錄 `/` 則會被導向登入頁。
+2. 在瀏覽器網址列貼上該網址後面加 `/health`（**不要用 `/healthz`**，見下方說明），應看到 `{"status":"ok"}`，代表容器已啟動**而且資料庫連得上**；若顯示 503 代表容器活著但連不到資料庫。也可以開 `/auth/login` 看登入頁（若 LINE 尚未設定，會顯示「尚未設定」之類的文字，也算成功）。直接開網址根目錄 `/` 則會被導向登入頁。
 3. **確認資料庫也連得上**：服務頁面 →「**記錄（Logs）**」分頁，看到啟動訊息、沒有 `password authentication failed`／`Connection refused` 等錯誤，就代表啟動時的資料庫遷移成功（程式啟動會自動連資料庫套用遷移）。
 4. 若顯示 503 或逾時：同樣看「記錄」分頁的錯誤訊息，並見附錄 A「連不到資料庫」。
 
-> ⚠️ **為什麼不用 `/healthz`**：程式雖然有 `/healthz` 健康檢查端點，但 Cloud Run 的前端（Google Frontend）對 `/healthz` 這類以 `z` 結尾的路徑有保留行為，請求**可能根本到不了容器**，直接回一個 Google 標誌的 404 頁（「The requested URL /healthz was not found on this server. That's all we know.」）。這**不代表**容器壞掉。本文所有驗證、uptime check、壓測一律改用 `/auth/login`。程式端是否要加一個不被保留的健康檢查路徑（例如 `/health`），已回報給專案負責人另案處理。
+> ⚠️ **為什麼不用 `/healthz`**：程式雖然有 `/healthz` 健康檢查端點，但 Cloud Run 的前端（Google Frontend）對 `/healthz` 這類以 `z` 結尾的路徑有保留行為，請求**可能根本到不了容器**，直接回一個 Google 標誌的 404 頁（「The requested URL /healthz was not found on this server. That's all we know.」）。這**不代表**容器壞掉。程式已新增不被保留的 `/health`（同樣檢查資料庫連線），本文的驗證與 uptime check 一律用 `/health`；壓測仍用 `/auth/login`（看得到網站自己的頁面與 429）。`/healthz` 只為相容保留，不要用在 Cloud Run 對外網址。
 
 **怎麼分辨「Google 的 404」和「你的容器真的沒起來」**：
 
 | 看到的畫面 | 代表 | 怎麼確認 |
 |---|---|---|
-| Google 標誌＋機器人插圖的 404（上面那種） | 請求被 Google 前端擋下，沒進容器（保留路徑，或第 12.3 節鎖直連後的正常現象） | 改開 `/auth/login`；到「記錄」分頁看，**沒有**這次請求的紀錄 |
+| Google 標誌＋機器人插圖的 404（上面那種） | 請求被 Google 前端擋下，沒進容器（保留路徑，或第 12.3 節鎖直連後的正常現象） | 改開 `/health`；到「記錄」分頁看，**沒有**這次請求的紀錄 |
 | 網站自己的頁面（登入頁、`/pending` 等） | 容器正常 | — |
 | `503 Service Unavailable`／"The request failed because either the HTTP response was malformed or connection to the instance had an error" | 容器沒起來或沒在 8080 回應 | **Cloud Run → `allmoneyback` →「記錄」分頁**，找 ERROR 等級，看是資料庫連線、密鑰權限或 `Db__Host` 錯誤 |
 | 服務清單狀態是紅色驚嘆號、「修訂版本」分頁最新一筆失敗 | 部署當下容器就啟動失敗 | 點該修訂版本 →「記錄」，常見原因：環境變數名稱少打、密鑰沒授權（7.3） |
@@ -669,7 +669,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | Cloud Armor 限流 | 有 | **沒有**（官方文件只把 Cloud Armor 放在 ALB 方案）；濫用防護只剩 Cloud Run 最多 2 個執行個體的上限（也是花費上限） | 沒有 |
 | Cloud Scheduler 網址、目標對象 | 網域 | 網域（目標對象要與 `Jobs__Audience` 相同；兩者都用網域即可） | 用 run.app，`Jobs__Audience` 也改 run.app |
 | LINE Callback URL | 網域 | 網域（第 14 節）；run.app 那行可保留或刪 | 只登記 run.app 那行 |
-| uptime check | 網域 | 網域，路徑 `/auth/login` | run.app 主機名稱 |
+| uptime check | 網域 | 網域，路徑 `/health` | run.app 主機名稱 |
 | 月費（0.3 節合計） | 約 37～45 | 約 **12～20**（扣掉 ALB＋Cloud Armor 約 25） | 同 B |
 
 **我的建議**：這個練習版是**個人使用、資料量小**，我建議**先用 B（網域對應）**，省約 US$25／月（約 NT$800），而且 DNS 設定只有一筆；若預覽版出問題或日後要加防護，再改回 A（第 11～13 節都已寫好，且 B 與 A 可以隨時切換）。若你連自己的網域都不需要，D 最省。如果這是長期正式使用、要擋惡意流量，才選 A。**注意 B 是預覽版**，行為與限制可能改變。
@@ -956,16 +956,18 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | 通訊協定 | **HTTPS** |
 | 資源類型 | **網址（URL）** |
 | 主機名稱 | `allmoneyback.howhan.com.tw` |
-| 路徑 | `/auth/login` |
+| 路徑 | `/health` |
 | 檢查頻率 | **15 分鐘** |
 | 區域 | 勾選 **3 個**：亞太地區（Asia Pacific）、美國俄勒岡（USA-Oregon）、歐洲（Europe） |
-| 標題 | `amb-healthz`（名稱沿用，實際檢查 `/auth/login`） |
+| 標題 | `amb-health` |
 
 3. 按「**下一步**」→「回應驗證」維持預設（回應碼 2xx）→ 按「下一步」。
 4. 「**快訊與通知（Alert & notification）**」：開啟「**建立快訊（Create an alert）**」；通知管道按「**管理通知管道（Manage notification channels）**」→「新增」→ **Email** → 填你的信箱與顯示名稱 → 儲存 → 回到精靈重新整理並勾選這個 Email。
 5. 按「下一步」→「**建立**」。
 
 > 間隔設 15 分鐘、3 個檢查地區，避免一直把縮到 0 的 Cloud Run 叫醒而增加費用。
+
+> 💡 **已照舊版建好 `amb-healthz`（檢查 `/auth/login`）的人**：等含 `/health` 的新版程式部署後（10.2 節），到 **Uptime checks → `amb-healthz` →「編輯」**，把路徑改成 `/health`、標題改成 `amb-health` 後儲存即可，不必刪掉重建。改用 `/health` 的好處是資料庫連不上時會回 503 觸發告警，`/auth/login` 則不會。
 
 ### 16.2 看 log
 
@@ -1125,7 +1127,8 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 - [ ] Cloud Armor `amb-armor` 已掛在 `amb-backend`，壓測出現 429
 - [ ] 備份 bucket：版本控管開啟、KMS 加密、禁止公開存取、30 天舊版本清除規則
 - [ ] Secret Manager 6 個機密都在；repo、聊天紀錄、截圖中沒有任何密碼或金鑰
-- [ ] uptime check `amb-healthz` 綠燈，告警 Email 已設定
+- [ ] `https://allmoneyback.howhan.com.tw/health` 顯示 `{"status":"ok"}`
+- [ ] uptime check `amb-health` 綠燈，告警 Email 已設定
 
 **應用程式**
 
@@ -1149,7 +1152,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 | 症狀 | 可能原因 | 處理（畫面操作） |
 |---|---|---|
-| 開 `…run.app/healthz` 出現 Google 標誌的 404（The requested URL /healthz was not found on this server） | Cloud Run 前端保留 `/healthz` 路徑，請求沒進容器，並非容器壞掉 | 改開 `/auth/login`；判斷方式見 10.1 的對照表 |
+| 開 `…run.app/healthz` 出現 Google 標誌的 404（The requested URL /healthz was not found on this server） | Cloud Run 前端保留 `/healthz` 路徑，請求沒進容器，並非容器壞掉 | 改開 `/health`；判斷方式見 10.1 的對照表 |
 | `/auth/login` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
 | log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | **SQL → `amb-pg` → 使用者 → `amb_app` →「⋮ → 變更密碼」**產生新密碼並複製；**Secret Manager → `db-password` → 新增版本**貼上；再到 Cloud Run「編輯並部署新修訂版本」重新部署 |
 | log 出現 `Permission denied on secret` | `amb-run` 缺「Secret Manager 密鑰存取者」 | 重做 7.3 節第一個授權；並確認 Cloud Run 的服務帳戶是 `amb-run` |
