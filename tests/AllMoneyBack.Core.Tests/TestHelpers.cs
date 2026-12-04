@@ -61,6 +61,7 @@ public sealed class Services : IAsyncDisposable
     public LedgerStats Stats { get; }
     public DashboardService Dashboard { get; }
     public RecordService Records { get; }
+    public AccountService Accounts { get; }
     public ReportService Reports { get; }
     public SettingService Settings { get; }
     public BudgetService Budget { get; }
@@ -76,12 +77,13 @@ public sealed class Services : IAsyncDisposable
         Stats = new LedgerStats(Db);
         Dashboard = new DashboardService(Db, Stats, Users, Time);
         Records = new RecordService(Db, Audit, Time);
+        Accounts = new AccountService(Db, Audit, Time);
         Reports = new ReportService(Db);
         Settings = new SettingService(Db, Time);
         Budget = new BudgetService(Db, Line, Time, NullLogger<BudgetService>.Instance);
     }
 
-    public ChatService Chat(IClaudeClient claude) => new(claude, new ChatHistory(Db), Categories, Records, Budget, Time,
+    public ChatService Chat(IClaudeClient claude) => new(claude, new ChatHistory(Db), Categories, Records, Budget, Accounts, Time,
         new ChatOptions(), NullLogger<ChatService>.Instance);
 
     /// <summary>建立主管理員與一般使用者；每個形式建主分類「現金」「轉帳」，兩者底下各有子分類「泌乳」「臨托」</summary>

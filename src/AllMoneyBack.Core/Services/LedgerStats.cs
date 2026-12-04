@@ -32,10 +32,14 @@ public record MonthTotal(int Year, int Month, long Expense, long Income)
 /// </summary>
 public class LedgerStats(IAppDb db)
 {
-    /// <summary>依檢視對象篩選未刪除紀錄</summary>
-    public IQueryable<LedgerRecord> Scoped(long me, ReportScope scope, long? userId)
+    /// <summary>
+    /// 依檢視對象（與帳戶）篩選未刪除紀錄。[調整] accountId 為報表、儀表板、CSV 唯一套用帳戶條件的地方（C4）；
+    /// 呼叫端須先以 AccountService.ResolveFilterAsync 驗證只用在 scope=me（D38）。
+    /// </summary>
+    public IQueryable<LedgerRecord> Scoped(long me, ReportScope scope, long? userId, int? accountId = null)
     {
         var src = db.Records.AsNoTracking().Where(r => r.DeletedAt == null);
+        if (accountId is { } aid) src = src.Where(r => r.AccountId == aid);
         return scope switch
         {
             ReportScope.Me => src.Where(r => r.OwnerUserId == me),

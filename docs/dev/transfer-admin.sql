@@ -22,6 +22,14 @@ BEGIN
 END $$;
 SELECT id, line_user_id, display_name, role, status FROM app_user WHERE role = 1;
 
+-- [新增] V004 子帳戶（SA 子帳戶 X27）：新主管理員原本是待開通時沒有帳戶，補建「現金」預設帳戶（已有帳戶就不動）。
+-- 漏跑時，新主管理員第一次開帳戶清單或對話記帳也會自動補建（D34-3）。
+INSERT INTO fund_account (user_id, name, sort_order, is_active, is_default)
+SELECT u.id, '現金', 10, true, true
+  FROM app_user u
+ WHERE u.line_user_id = :'new_line'
+   AND NOT EXISTS (SELECT 1 FROM fund_account a WHERE a.user_id = u.id);
+
 INSERT INTO audit_log (actor_user_id, source, action, entity_type, entity_id, before_data, after_data)
 SELECT NULL, 'MIGRATION', 'ADMIN_TRANSFER', 'app_user', id::text,
        jsonb_build_object('old_line_user_id', :'old_line'), jsonb_build_object('role', 1)

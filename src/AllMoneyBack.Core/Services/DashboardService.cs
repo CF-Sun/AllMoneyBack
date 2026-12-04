@@ -10,8 +10,11 @@ namespace AllMoneyBack.Core.Services;
 
 public record DashboardTotals(long Expense, long Income, long Net, int Count);
 
-/// <summary>預算卡（只有 scope=me）。isSet=false 時其餘欄位為 null；basis 固定 current（Q2：依目前預算）</summary>
-public record DashboardBudget(bool IsSet, int? MonthlyBudget, double? UsedPct, long? Remaining, string Basis);
+/// <summary>
+/// 預算卡（只有 scope=me）。isSet=false 時其餘欄位為 null；basis 固定 current（Q2：依目前預算）。
+/// [調整] Expense：全部帳戶的當月支出，usedPct／remaining 一律用它計算（D43）
+/// </summary>
+public record DashboardBudget(bool IsSet, int? MonthlyBudget, double? UsedPct, long? Remaining, string Basis, long Expense = 0);
 
 public record PieSlice(int? MainCategoryId, string Name, bool IsActive, long Amount, int Count, double Pct, bool IsOthers, int MergedCount);
 
@@ -30,7 +33,13 @@ public record DashboardDto(
     DashboardTotals Totals,
     DashboardBudget? Budget,
     DashboardPie Pie,
-    IReadOnlyList<DashboardTrendPoint> Trend);
+    IReadOnlyList<DashboardTrendPoint> Trend)
+{
+    /// <summary>[新增] 實際套用的帳戶（US-31）</summary>
+    public int? AccountId { get; init; }
+
+    public AccountRef? Account { get; init; }
+}
 
 /// <summary>首頁儀表板（US-16～US-18，SA 4.1）。統計與報表共用 LedgerStats，不快取。</summary>
 public partial class DashboardService(IAppDb db, LedgerStats stats, UserService users, AppTime time)
@@ -56,7 +65,7 @@ public partial class DashboardService(IAppDb db, LedgerStats stats, UserService 
     private static AppException MonthError()
         => AppException.Validation("月份格式需為 YYYY-MM", new Dictionary<string, string> { ["month"] = "月份格式需為 YYYY-MM" });
 
-    public async Task<DashboardDto> BuildAsync(long me, DateOnly? month, ReportScope scope, long? userId, CancellationToken ct = default)
+    public async Task<DashboardDto> BuildAsync(long me, DateOnly? month, ReportScope scope, long? userId, int? accountId = null, CancellationToken ct = default)
     {
         var m = month ?? new DateOnly(time.Today.Year, time.Today.Month, 1);
         var (from, to) = DateRange.Month(m.Year, m.Month);
@@ -69,7 +78,8 @@ public partial class DashboardService(IAppDb db, LedgerStats stats, UserService 
                 throw AppException.Validation("請選擇要查看的人", new Dictionary<string, string> { ["userId"] = "請選擇要查看的人" });
         }
 
-        var scoped = stats.Scoped(me, scope, userId);
+        var account = await AccountService.ResolveFilterAsync(db, me, accountId, scope == ReportScope.Me, ct);
+        var scoped = stats.Scoped(me, scope, userId, account?.Id);
         var inMonth = LedgerStats.InRange(scoped, from, to);
         var totals = await stats.TotalsAsync(inMonth, ct);
         var expenseSlices = await stats.ByMainCategoryAsync(inMonth, TxnType.Expense, ct);
@@ -80,7 +90,11 @@ public partial class DashboardService(IAppDb db, LedgerStats stats, UserService 
         if (scope == ReportScope.Me)
         {
             var monthly = await db.UserSettings.AsNoTracking().Where(s => s.UserId == me).Select(s => (int?)s.MonthlyBudget).FirstOrDefaultAsync(ct) ?? 0;
-            budget = BuildBudget(monthly, totals.Expense);
+            // D43：預算不分帳戶，選了單一帳戶時另查全部帳戶的當月支出
+            var allExpense = account is null
+                ? totals.Expense
+                : (await stats.TotalsAsync(LedgerStats.InRange(stats.Scoped(me, scope, null), from, to), ct)).Expense;
+            budget = BuildBudget(monthly, allExpense);
         }
 
         return new DashboardDto(
@@ -94,14 +108,18 @@ public partial class DashboardService(IAppDb db, LedgerStats stats, UserService 
             new DashboardPie(
                 new PieGroup(totals.Expense, BuildPie(expenseSlices, totals.Expense)),
                 new PieGroup(totals.Income, BuildPie(incomeSlices, totals.Income))),
-            trend.Select(t => new DashboardTrendPoint(t.Key, t.Expense, t.Income)).ToList());
+            trend.Select(t => new DashboardTrendPoint(t.Key, t.Expense, t.Income)).ToList())
+        {
+            AccountId = account?.Id,
+            Account = account,
+        };
     }
 
     /// <summary>預算使用率（Q2：以目前設定的月預算計算）；0 = 未設定，不做除法（X7）</summary>
     public static DashboardBudget BuildBudget(int monthlyBudget, long expense)
         => monthlyBudget <= 0
-            ? new DashboardBudget(false, null, null, null, "current")
-            : new DashboardBudget(true, monthlyBudget, Pct(expense, monthlyBudget), monthlyBudget - expense, "current");
+            ? new DashboardBudget(false, null, null, null, "current", expense)
+            : new DashboardBudget(true, monthlyBudget, Pct(expense, monthlyBudget), monthlyBudget - expense, "current", expense);
 
     /// <summary>round(part × 1000 ÷ whole) ÷ 10；whole ≤ 0 回 0</summary>
     public static double Pct(long part, long whole) => whole <= 0 ? 0 : ReportService.RoundJs(part * 1000.0 / whole) / 10.0;

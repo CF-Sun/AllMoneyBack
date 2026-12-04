@@ -1,3 +1,4 @@
+using AllMoneyBack.Core.Data;
 using AllMoneyBack.Core.Domain;
 using AllMoneyBack.Core.Errors;
 using AllMoneyBack.Core.Services;
@@ -9,13 +10,13 @@ namespace AllMoneyBack.Web.Controllers.Api;
 /// <summary>帳務紀錄 API（US-05、US-06、US-07）</summary>
 [ApiController]
 [Route("api")]
-public class RecordsApiController(CurrentUser current, RecordService records, BudgetService budget) : ControllerBase
+public class RecordsApiController(CurrentUser current, RecordService records, BudgetService budget, IAppDb db) : ControllerBase
 {
     [HttpGet("records")]
     public async Task<IActionResult> List(
         [FromQuery] string? from, [FromQuery] string? to, [FromQuery] string? type,
         [FromQuery] int? mainCategoryId, [FromQuery] string? subCategoryId, [FromQuery] long? ownerId,
-        [FromQuery] string? keyword, CancellationToken ct)
+        [FromQuery] string? keyword, [FromQuery] string? accountId, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
         // subCategoryId=none：該主分類下沒選子分類的紀錄，必須同時帶 mainCategoryId（SA 4.3）
@@ -26,6 +27,9 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
         if (!subNone && !string.IsNullOrWhiteSpace(subCategoryId))
             sid = int.TryParse(subCategoryId, out var c) ? c : throw AppException.Validation("subCategoryId 格式錯誤");
 
+        // [新增] 帳戶篩選只能在「記錄人＝自己」時使用（D38）
+        var account = await AccountService.ResolveFilterAsync(db, me.Id, ApiHelpers.ParseOptionalAccountId(accountId), ownerId == me.Id, ct);
+
         var result = await records.QueryAsync(me.Id, new RecordFilter
         {
             From = ApiHelpers.ParseOptionalDate(from, "from"),
@@ -35,6 +39,7 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
             SubCategoryId = sid,
             SubNoneOnly = subNone,
             OwnerId = ownerId,
+            AccountId = account?.Id,
             Keyword = keyword is { Length: > 100 } ? keyword[..100] : keyword,
         }, ct);
         return Ok(result);
@@ -66,6 +71,7 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
             Type = ApiHelpers.ParseType(req.Type),
             MainCategoryId = req.MainCategoryId!.Value,
             SubCategoryId = req.SubCategoryId,
+            AccountId = req.AccountId!.Value,
             Note = req.Note,
             ClientRequestId = key,
         }, RecordSources.WebForm, ct);
@@ -99,6 +105,7 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
             SubCategoryId = req.SubCategoryId,
             SetNote = true,
             Note = req.Note,
+            AccountId = req.AccountId!.Value,
             Version = version,
         }, RecordSources.WebForm, ct);
         await budget.CheckAsync(me.Id, ct);

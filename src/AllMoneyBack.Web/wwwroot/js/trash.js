@@ -2,7 +2,7 @@
 // [調整] BUG-14：「刪除於」用後端回傳的台北日期 deletedDate，不再切 UTC 字串
 (function () {
   "use strict";
-  const { api, esc, money, toast, lookupLabel } = window.AMB;
+  const { api, esc, money, toast, lookupLabel, accountLabel } = window.AMB;
   const body = document.getElementById("trash-body");
   let items = [];
 
@@ -25,7 +25,7 @@
           (r) => `<div class="flex items-center gap-3 py-3 pl-4 pr-3">
         <div class="min-w-0 flex-1">
           <div class="truncate text-[15px] font-medium text-gray-800">${esc(r.date)} ${esc(r.note || "（無備註）")}</div>
-          <div class="text-xs text-gray-500">${lookupLabel(r.method)}${r.category ? " · " + lookupLabel(r.category) : ""} · 刪除於 ${esc(r.deletedDate || "")} · 剩 ${daysLeft(r.deletedAt)} 天</div>
+          <div class="text-xs text-gray-500">${lookupLabel(r.mainCategory)}${r.subCategory ? "／" + lookupLabel(r.subCategory) : ""} · ${accountLabel(r.account)} · 刪除於 ${esc(r.deletedDate || "")} · 剩 ${daysLeft(r.deletedAt)} 天</div>
         </div>
         <div class="font-semibold ${r.type === "income" ? "text-green-600" : "text-gray-500"}">${r.type === "income" ? "+" : "-"}${money(r.amount)}</div>
         <button type="button" data-id="${r.id}" class="restore-btn pressable h-10 shrink-0 rounded-full bg-green-50 px-4 text-sm font-semibold text-green-700 hover:bg-green-100">復原</button>

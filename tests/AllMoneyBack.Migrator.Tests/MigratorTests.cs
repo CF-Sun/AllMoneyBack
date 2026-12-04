@@ -232,7 +232,13 @@ public class MigrationRunnerTests
             Assert.That(await ScalarAsync("SELECT count(*) FROM txn_sub_category"), Is.EqualTo(4), "收入 現金/泌乳、現金/臨托；支出 現金/臨托；沒用到的支出「泌乳」掛排序第一的主分類");
             Assert.That(await ScalarAsync("SELECT monthly_budget FROM user_setting"), Is.EqualTo(20000));
             Assert.That(await ScalarAsync("SELECT count(*) FROM user_setting WHERE push_daily = false AND push_monthly = true"), Is.EqualTo(1));
-            Assert.That(await ScalarAsync("SELECT count(*) FROM audit_log WHERE source = 'MIGRATION' AND action <> 'CATEGORY_TREE_CONVERT'"), Is.EqualTo(1), "V003 在空資料庫也會留一筆轉換摘要，不算在搬遷程式內");
+            Assert.That(await ScalarAsync("SELECT count(*) FROM audit_log WHERE source = 'MIGRATION' AND action NOT IN ('CATEGORY_TREE_CONVERT', 'ACCOUNT_CONVERT')"), Is.EqualTo(1), "V003／V004 在空資料庫也會留一筆轉換摘要，不算在搬遷程式內");
+            // [新增] V004（SA 子帳戶 3.6）：全部紀錄掛主管理員的預設帳戶
+            Assert.That(report.DefaultAccount, Is.Not.Null);
+            Assert.That(report.DefaultAccount!.Name, Is.EqualTo("現金"));
+            Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record r JOIN fund_account a ON a.id = r.account_id AND a.is_default"), Is.EqualTo(4));
+            Assert.That(report.Source["account:現金"], Is.EqualTo(report.Target["account:現金"]));
+            Assert.That(report.Target["account:現金"][0], Is.EqualTo(4));
             // 主分類與形式一致、子分類屬於該主分類（複合 FK）
             Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record r JOIN txn_main_category m ON m.id = r.main_category_id AND m.txn_type = r.txn_type"), Is.EqualTo(4));
             Assert.That(await ScalarAsync("SELECT count(*) FROM ledger_record r JOIN txn_sub_category s ON s.id = r.sub_category_id AND s.main_category_id = r.main_category_id"), Is.EqualTo(3));

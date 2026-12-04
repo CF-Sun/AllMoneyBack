@@ -23,6 +23,21 @@
         </div>
     </section>
 
+    @* [新增] 帳戶（US-27、US-28）：錢放在哪裡，每人私有 *@
+    <section>
+        <h2 class="mb-1.5 px-2 text-[13px] font-semibold text-gray-500">帳戶</h2>
+        <div class="rounded-2xl bg-surface p-2 shadow-sm">
+            <ul id="account-list" class="divide-y divide-gray-100"><li class="py-6 text-center text-sm text-gray-400">載入中…</li></ul>
+            <form id="add-account" class="mt-1 flex gap-2 p-2">
+                <label for="new-account" class="sr-only">新增帳戶名稱</label>
+                <input id="new-account" name="name" maxlength="30" placeholder="新增帳戶，如：郵局、信用卡"
+                       class="h-11 min-w-0 flex-1 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none md:text-sm" />
+                <button type="submit" class="pressable h-11 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white hover:bg-green-700">新增</button>
+            </form>
+        </div>
+        <p class="mt-1.5 px-2 text-xs text-gray-500">帳戶是錢放在哪裡（現金、郵局、信用卡）。每筆紀錄都要選帳戶，沒指定時記到「預設」帳戶。用過的帳戶只能停用不能刪除。</p>
+    </section>
+
     <section>
         <h2 class="mb-1.5 px-2 text-[13px] font-semibold text-gray-500">外觀</h2>
         <div class="rounded-2xl bg-surface p-2 shadow-sm">
@@ -105,4 +120,5 @@
 
 @section Scripts {
     <script src="/js/settings.js" asp-append-version="true"></script>
+    <script src="/js/accounts.js" asp-append-version="true"></script>
 }

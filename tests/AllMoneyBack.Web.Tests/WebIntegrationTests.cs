@@ -118,7 +118,35 @@ public partial class WebIntegrationTests
         return CsrfRegex().Match(html).Groups[1].Value;
     }
 
+    /// <summary>
+    /// 送 JSON。[調整] V004：POST／PUT /api/records 的 body 沒有 accountId 時，比照網站表單自動帶入登入者的預設帳戶，
+    /// 讓 V004 之前寫的測試維持原意；要測「沒帶 accountId」請用 SendRawJsonAsync。
+    /// </summary>
     private static async Task<HttpResponseMessage> SendJsonAsync(HttpClient c, HttpMethod method, string url, object body, string? token)
+    {
+        if ((method == HttpMethod.Post || method == HttpMethod.Put) && url.StartsWith("/api/records", StringComparison.Ordinal))
+        {
+            var node = JsonSerializer.SerializeToNode(body) as JsonObject;
+            if (node is not null && !node.ContainsKey("accountId") && await DefaultAccountIdAsync(c) is { } aid)
+            {
+                node["accountId"] = aid;
+                body = node;
+            }
+        }
+
+        return await SendRawJsonAsync(c, method, url, body, token);
+    }
+
+    /// <summary>登入者的預設帳戶 id（GET /api/accounts 會補建，D34-3）；未開通回 null</summary>
+    private static async Task<int?> DefaultAccountIdAsync(HttpClient c)
+    {
+        var res = await c.GetAsync("/api/accounts");
+        if (!res.IsSuccessStatusCode) return null;
+        var arr = JsonNode.Parse(await res.Content.ReadAsStringAsync())!.AsArray();
+        return arr.First(a => a!["isDefault"]!.GetValue<bool>())!["id"]!.GetValue<int>();
+    }
+
+    private static async Task<HttpResponseMessage> SendRawJsonAsync(HttpClient c, HttpMethod method, string url, object body, string? token)
     {
         var req = new HttpRequestMessage(method, url) { Content = JsonContent.Create(body) };
         if (token is not null) req.Headers.Add("RequestVerificationToken", token);
@@ -269,7 +297,7 @@ public partial class WebIntegrationTests
             Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(res.Content.Headers.ContentDisposition!.DispositionType, Is.EqualTo("attachment"));
             Assert.That(res.Content.Headers.ContentDisposition.FileName, Does.Contain("records_all_2026-12-01-2026-12-31.csv"));
-            Assert.That(await res.Content.ReadAsStringAsync(), Does.Contain("日期,形式,金額,主分類,子分類,備註,記錄人"));
+            Assert.That(await res.Content.ReadAsStringAsync(), Does.Contain("日期,形式,金額,主分類,子分類,帳戶,備註,記錄人"));
         });
         var userScopeMissing = await admin.GetAsync("/api/reports?scope=user&from=2026-12-01&to=2026-12-31");
         Assert.That(userScopeMissing.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));

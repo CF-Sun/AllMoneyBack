@@ -1,17 +1,18 @@
 // 首頁儀表板（US-16～US-18）：數字卡、預算使用率、主分類圓餅（支出／收入）、近 6 個月趨勢。只能看。
 (function () {
   "use strict";
-  const { api, esc, money, today, toast, chartColors, othersColor } = window.AMB;
+  const { api, esc, money, today, toast, accountLabel, chartColors, othersColor } = window.AMB;
   const $ = (id) => document.getElementById(id);
 
   // 月份、檢視對象放在網址參數，重新整理與上一頁都保留（D29）
   const q = new URLSearchParams(location.search);
   const [ty, tm] = today().split("-").map(Number);
-  const defaults = () => ({ month: `${ty}-${String(tm).padStart(2, "0")}`, scope: "me", userId: "" });
+  const defaults = () => ({ month: `${ty}-${String(tm).padStart(2, "0")}`, scope: "me", userId: "", accountId: "" });
   const state = {
     month: /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get("month") || "") ? q.get("month") : defaults().month,
     scope: ["me", "user", "all"].includes(q.get("scope")) ? q.get("scope") : "me",
     userId: q.get("userId") || "",
+    accountId: /^\d+$/.test(q.get("accountId") || "") ? q.get("accountId") : "",
     pie: "expense",
   };
   let data = null;
@@ -23,6 +24,7 @@
     if (state.month !== defaults().month) p.set("month", state.month);
     if (state.scope !== "me") p.set("scope", state.scope);
     if (state.scope === "user" && state.userId) p.set("userId", state.userId);
+    if (state.scope === "me" && state.accountId) p.set("accountId", state.accountId);
     const qs = p.toString();
     history.replaceState(null, "", qs ? `/?${qs}` : "/");
   }
@@ -42,6 +44,10 @@
     $("month-label").textContent = monthLabel(state.month);
     $("scope").value = state.scope;
     $("scope-user").classList.toggle("hidden", state.scope !== "user");
+    // 切到別人或全部人：帳戶重設為「全部帳戶」並隱藏（C3）
+    if (state.scope !== "me") state.accountId = "";
+    $("scope-account").classList.toggle("hidden", state.scope !== "me");
+    $("scope-account").value = state.accountId;
     syncUrl();
     if (state.scope === "user" && !state.userId) {
       $("cards").innerHTML = '<div class="col-span-2 py-10 text-center text-gray-400 md:col-span-4">請選擇要查看的人</div>';
@@ -49,6 +55,7 @@
     }
     const p = new URLSearchParams({ month: state.month, scope: state.scope });
     if (state.scope === "user") p.set("userId", state.userId);
+    if (state.scope === "me" && state.accountId) p.set("accountId", state.accountId);
     try {
       data = await api("GET", `/api/dashboard?${p}`);
       $("dash-error").classList.add("hidden");
@@ -74,6 +81,7 @@
   }
 
   // 預算卡（B5）：未設定顯示連結；≥ 80% 橘色、≥ 100% 紅色；小字「依目前預算」（Q2）
+  // [調整] D43：預算一律以全部帳戶支出計算；選了單一帳戶時小字改「依全部帳戶」
   function budgetCard(b) {
     if (!b.isSet)
       return `<div class="rounded-2xl bg-surface p-4 shadow-sm"><div class="text-xs text-gray-500">預算使用率</div>
@@ -87,7 +95,7 @@
       <div class="mt-1 text-xl font-bold ${color}">${pct}%</div>
       <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, pct)}">
         <div class="budget-bar h-full rounded-full ${bar}" data-w="${Math.min(100, pct)}"></div></div>
-      <div class="mt-1 text-xs text-gray-500">${remain}・依目前預算</div></div>`;
+      <div class="mt-1 text-xs text-gray-500">${remain}・${data && data.accountId ? "依全部帳戶" : "依目前預算"}</div></div>`;
   }
 
   function chartTheme() {
@@ -213,6 +221,9 @@
       $("scope-user").innerHTML =
         '<option value="">請選擇…</option>' + users.map((u) => `<option value="${u.id}">${esc(u.name)}${u.isActive ? "" : "（已停用）"}</option>`).join("");
       $("scope-user").value = state.userId;
+      // 帳戶選單含停用帳戶（C2）
+      const accounts = await api("GET", "/api/accounts");
+      $("scope-account").innerHTML = '<option value="">全部帳戶</option>' + accounts.map((a) => `<option value="${a.id}">${accountLabel(a)}</option>`).join("");
     } catch (err) {
       toast(err.message);
     }
@@ -223,6 +234,10 @@
   $("next-month").addEventListener("click", () => ((state.month = shift(state.month, 1)), load()));
   $("scope").addEventListener("change", (e) => {
     state.scope = e.target.value;
+    void load();
+  });
+  $("scope-account").addEventListener("change", (e) => {
+    state.accountId = e.target.value;
     void load();
   });
   $("scope-user").addEventListener("change", (e) => {

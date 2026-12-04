@@ -14,6 +14,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<MainCategory> MainCategories => Set<MainCategory>();
     public DbSet<SubCategory> SubCategories => Set<SubCategory>();
     public DbSet<LedgerRecord> Records => Set<LedgerRecord>();
+    public DbSet<FundAccount> Accounts => Set<FundAccount>();
     public DbSet<UserSetting> UserSettings => Set<UserSetting>();
     public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
@@ -86,6 +87,24 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
         });
 
+        // [新增] V004：帳戶（每人私有，SA 子帳戶 3.2）。lower(name) 唯一索引與 CHECK 由 Migration 的 SQL 建立
+        b.Entity<FundAccount>(e =>
+        {
+            e.ToTable("fund_account", t => t.HasCheckConstraint("ck_fund_account_default_active", "NOT is_default OR is_active"));
+            e.HasKey(x => x.Id).HasName("fund_account_pkey");
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(30).IsRequired();
+            e.Property(x => x.SortOrder).HasColumnName("sort_order");
+            e.Property(x => x.IsActive).HasColumnName("is_active");
+            e.Property(x => x.IsDefault).HasColumnName("is_default");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasAlternateKey(x => new { x.Id, x.UserId }).HasName("uq_fund_account_id_user");
+            e.HasIndex(x => x.UserId).IsUnique().HasFilter("is_default").HasDatabaseName("ux_fund_account_user_default");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).HasConstraintName("fund_account_user_id_fkey").OnDelete(DeleteBehavior.NoAction);
+        });
+
         b.Entity<LedgerRecord>(e =>
         {
             e.ToTable("ledger_record");
@@ -97,6 +116,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.TxnType).HasColumnName("txn_type");
             e.Property(x => x.MainCategoryId).HasColumnName("main_category_id");
             e.Property(x => x.SubCategoryId).HasColumnName("sub_category_id");
+            e.Property(x => x.AccountId).HasColumnName("account_id"); // [新增] V004
             e.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
             e.Property(x => x.Source).HasColumnName("source").HasMaxLength(10);
             e.Property(x => x.DeletedAt).HasColumnName("deleted_at");
@@ -114,6 +134,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             // 子分類必須屬於該主分類：複合 FK (sub_category_id, main_category_id)，MATCH SIMPLE（NULL 不檢查）
             e.HasOne(x => x.SubCategory).WithMany().HasForeignKey(x => new { x.SubCategoryId, x.MainCategoryId })
                 .HasPrincipalKey(s => new { s.Id, s.MainCategoryId }).HasConstraintName("fk_record_sub_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            // [新增] V004：帳戶必須屬於紀錄的擁有者，複合 FK (account_id, owner_user_id) → fund_account (id, user_id)
+            e.HasOne(x => x.Account).WithMany().HasForeignKey(x => new { x.AccountId, x.OwnerUserId })
+                .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_record_account").OnDelete(DeleteBehavior.NoAction);
+            // (account_id, owner_user_id)：帳戶篩選、recordCount、刪除帳戶時的外鍵檢查共用
+            e.HasIndex(x => new { x.AccountId, x.OwnerUserId }).HasDatabaseName("ix_record_account");
         });
 
         b.Entity<UserSetting>(e =>

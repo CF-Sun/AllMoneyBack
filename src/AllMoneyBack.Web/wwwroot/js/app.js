@@ -78,6 +78,11 @@
     return l ? esc(l.name) + (l.isActive ? "" : "（已停用）") : "";
   }
 
+  // [新增] 帳戶：停用加「（已停用）」（SA 子帳戶 8.1）
+  function accountLabel(a) {
+    return a ? esc(a.name) + (a.isActive ? "" : "（已停用）") : "";
+  }
+
   // 圖表配色：8 色＋「其他」灰色，報表與儀表板共用
   const chartColors = ["#22c55e", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#ec4899", "#0ea5e9"];
   const othersColor = "#94a3b8";
@@ -93,6 +98,7 @@
     toast,
     ownerLabel,
     lookupLabel,
+    accountLabel,
     me: Number(document.body.dataset.me || 0),
     role: document.body.dataset.role || "user", // owner／manager／user
     chartColors,

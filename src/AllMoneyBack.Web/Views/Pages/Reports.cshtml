@@ -9,6 +9,9 @@
         </select>
         <label class="sr-only" for="scope-user">選擇人員</label>
         <select id="scope-user" class="hidden h-11 min-w-0 flex-1 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:flex-none"></select>
+        @* 帳戶只在「我自己」時出現（C2） *@
+        <label class="sr-only" for="scope-account">帳戶</label>
+        <select id="scope-account" class="h-11 min-w-0 flex-1 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:flex-none"><option value="">全部帳戶</option></select>
         <a id="export" href="#" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface text-gray-600 shadow-sm hover:bg-gray-50 md:hidden" aria-label="匯出 CSV">@Icons.Svg("download", "h-5 w-5")</a>
         <button type="button" data-print class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface text-gray-600 shadow-sm hover:bg-gray-50 md:hidden" aria-label="列印">@Icons.Svg("printer", "h-5 w-5")</button>
     </div>

@@ -318,7 +318,7 @@ public partial class WebIntegrationTests
         {
             Assert.That(bytes[..3], Is.EqualTo(new byte[] { 0xEF, 0xBB, 0xBF }), "UTF-8 BOM");
             Assert.That(bytes[3], Is.Not.EqualTo((byte)0xEF), "不可有雙重 BOM");
-            Assert.That(text, Does.Contain("日期,形式,金額,主分類,子分類,備註,記錄人,來源,建立時間"));
+            Assert.That(text, Does.Contain("日期,形式,金額,主分類,子分類,帳戶,備註,記錄人,來源,建立時間"));
             Assert.That(text, Does.Not.Contain("付款方式"));
             Assert.That(text, Does.Contain("\r\n"));
             Assert.That(text, Does.Contain("'=HYPERLINK").And.Contain("'+SUM(1)").And.Contain("'=cmd"));

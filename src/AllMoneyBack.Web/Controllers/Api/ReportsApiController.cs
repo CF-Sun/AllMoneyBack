@@ -12,26 +12,28 @@ namespace AllMoneyBack.Web.Controllers.Api;
 public class ReportsApiController(CurrentUser current, ReportService reports) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Get([FromQuery] string? scope, [FromQuery] long? userId, [FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    public async Task<IActionResult> Get([FromQuery] string? scope, [FromQuery] long? userId, [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery] string? accountId, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
-        return Ok(await reports.BuildAsync(me.Id, Query(scope, userId, from, to), ct));
+        return Ok(await reports.BuildAsync(me.Id, Query(scope, userId, from, to, accountId), ct));
     }
 
     [HttpGet("export")]
-    public async Task<IActionResult> Export([FromQuery] string? scope, [FromQuery] long? userId, [FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+    public async Task<IActionResult> Export([FromQuery] string? scope, [FromQuery] long? userId, [FromQuery] string? from, [FromQuery] string? to,
+        [FromQuery] string? accountId, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
-        var q = Query(scope, userId, from, to);
+        var q = Query(scope, userId, from, to, accountId);
         var csv = await reports.BuildCsvAsync(me.Id, q, ct);
         // 伺服器不留檔；Content-Disposition: attachment
         return File(new UTF8Encoding(false).GetBytes(csv), "text/csv; charset=utf-8", ReportService.CsvFileName(q));
     }
 
-    private static ReportQuery Query(string? scope, long? userId, string? from, string? to)
+    private static ReportQuery Query(string? scope, long? userId, string? from, string? to, string? accountId)
     {
         if (!ReportService.TryParseScope(scope, out var s)) throw AppException.Validation("scope 需為 me、user 或 all");
         if (s == ReportScope.User && userId is null) throw AppException.Validation("請選擇要查看的人");
-        return new ReportQuery(s, userId, ApiHelpers.ParseDate(from, "from"), ApiHelpers.ParseDate(to, "to"));
+        return new ReportQuery(s, userId, ApiHelpers.ParseDate(from, "from"), ApiHelpers.ParseDate(to, "to"), ApiHelpers.ParseOptionalAccountId(accountId));
     }
 }

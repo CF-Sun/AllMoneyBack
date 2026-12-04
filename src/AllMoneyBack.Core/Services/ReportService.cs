@@ -8,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AllMoneyBack.Core.Services;
 
-public record ReportQuery(ReportScope Scope, long? UserId, DateOnly From, DateOnly To);
+/// <summary>[調整] 加 AccountId（US-31，只能在 scope=me 使用，D38）</summary>
+public record ReportQuery(ReportScope Scope, long? UserId, DateOnly From, DateOnly To, int? AccountId = null);
 
 // [調整] BUG-07：所有金額彙總與 DTO 改用 long（SA 15.6）
 /// <summary>子分類統計列（D27）：只列有資料的（形式, 主分類, 子分類）組合</summary>
@@ -32,7 +33,13 @@ public record ReportDto(
     IReadOnlyList<SubCategoryStat> BySubCategory,
     string TrendUnit,
     IReadOnlyList<TrendPoint> Trend,
-    PreviousPeriod Previous);
+    PreviousPeriod Previous)
+{
+    /// <summary>[新增] 實際套用的帳戶（US-31）</summary>
+    public int? AccountId { get; init; }
+
+    public AccountRef? Account { get; init; }
+}
 
 /// <summary>報表與 CSV（US-14、US-15）。統計以 SQL GROUP BY 彙總。</summary>
 public class ReportService(IAppDb db, AppTime? time = null)
@@ -70,11 +77,16 @@ public class ReportService(IAppDb db, AppTime? time = null)
         if (DateRange.DaysInclusive(from, to) > MaxRangeDays) throw AppException.Validation("查詢範圍最多 10 年");
     }
 
-    private IQueryable<LedgerRecord> Scoped(long me, ReportQuery q) => _stats.Scoped(me, q.Scope, q.UserId);
+    private IQueryable<LedgerRecord> Scoped(long me, ReportQuery q) => _stats.Scoped(me, q.Scope, q.UserId, q.AccountId);
+
+    /// <summary>[新增] 帳戶篩選驗證（D38）：只能在 scope=me 使用、必須是自己的帳戶</summary>
+    public Task<AccountRef?> ResolveAccountAsync(long me, ReportQuery q, CancellationToken ct = default)
+        => AccountService.ResolveFilterAsync(db, me, q.AccountId, q.Scope == ReportScope.Me, ct);
 
     public async Task<ReportDto> BuildAsync(long me, ReportQuery q, CancellationToken ct = default)
     {
         ValidateRange(q.From, q.To);
+        var account = await ResolveAccountAsync(me, q, ct);
         var scoped = Scoped(me, q);
         var inRange = LedgerStats.InRange(scoped, q.From, q.To);
 
@@ -137,7 +149,11 @@ public class ReportService(IAppDb db, AppTime? time = null)
             bySub,
             trendUnit,
             trend,
-            new PreviousPeriod(DateRange.Fmt(prevFrom), DateRange.Fmt(prevTo), prevExpense, ChangePct(totalExpense, prevExpense)));
+            new PreviousPeriod(DateRange.Fmt(prevFrom), DateRange.Fmt(prevTo), prevExpense, ChangePct(totalExpense, prevExpense)))
+        {
+            AccountId = account?.Id,
+            Account = account,
+        };
     }
 
     /// <summary>與上期比較百分比，取到小數一位；上期為 0 回 null（照搬現行）</summary>
@@ -171,27 +187,29 @@ public class ReportService(IAppDb db, AppTime? time = null)
             .ToList();
     }
 
-    /// <summary>CSV 檔名：records_{me|u{id}|all}_{from}-{to}.csv</summary>
+    /// <summary>CSV 檔名：records_{me|u{id}|all}_{from}-{to}.csv；[調整] 有帳戶時 records_me_a{accountId}_{from}-{to}.csv（D37）</summary>
     public static string CsvFileName(ReportQuery q)
     {
         var scope = q.Scope switch
         {
             ReportScope.User => $"u{q.UserId}",
             ReportScope.All => "all",
-            _ => "me",
+            _ => q.AccountId is { } aid ? $"me_a{aid}" : "me",
         };
         return $"records_{scope}_{DateRange.Fmt(q.From)}-{DateRange.Fmt(q.To)}.csv";
     }
 
-    public static readonly string[] CsvHeader = ["日期", "形式", "金額", "主分類", "子分類", "備註", "記錄人", "來源", "建立時間"];
+    /// <summary>[調整] D37：帳戶欄放在「子分類」之後</summary>
+    public static readonly string[] CsvHeader = ["日期", "形式", "金額", "主分類", "子分類", "帳戶", "備註", "記錄人", "來源", "建立時間"];
 
     /// <summary>CSV 匯出：範圍與畫面一致；UTF-8 BOM、CRLF；防公式注入</summary>
     public async Task<string> BuildCsvAsync(long me, ReportQuery q, CancellationToken ct = default)
     {
         ValidateRange(q.From, q.To);
+        await ResolveAccountAsync(me, q, ct);
         var rows = await Scoped(me, q)
             .Where(r => r.RecordDate >= q.From && r.RecordDate <= q.To)
-            .Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Owner)
+            .Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Account).Include(r => r.Owner)
             .OrderBy(r => r.RecordDate).ThenBy(r => r.CreatedAt)
             .ToListAsync(ct);
 
@@ -207,6 +225,7 @@ public class ReportService(IAppDb db, AppTime? time = null)
                 r.Amount.ToString(CultureInfo.InvariantCulture),
                 CsvCell(r.MainCategory?.Name),
                 CsvCell(r.SubCategory?.Name),
+                CsvCell(r.Account?.Name),
                 CsvCell(r.Note),
                 CsvCell(r.Owner?.DisplayName),
                 r.Source,

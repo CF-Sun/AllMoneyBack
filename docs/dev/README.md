@@ -100,9 +100,18 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
 - 主管理員移轉（SA 決議 D3）：[`transfer-admin.sql`](transfer-admin.sql)。新帳號須先用 LINE 登入過一次。
 
 - 主／子分類轉換（V003，SA 3.3～3.5）：隨 `dotnet ef database update`／啟動時 Migration 執行，同一交易內核對筆數、金額、名稱，不符就整筆回滾；舊分類表改名 `zz_v003_txn_category` 保留 14 天。上線後對話上下文會清空（D24），舊 `/api/lookups`、`/api/admin/methods|categories` 已移除（D28），舊網址 `/admin/lookups` 轉到 `/admin/categories`。
-- 回退 V003：先把程式回退到 V002 版映像，再執行 `dotnet ef database update V002_QaFixes`（限 V004 刪除舊分類表之前）。
+- 回退 V003：先把程式回退到 V002 版映像，再執行 `dotnet ef database update V002_QaFixes`（限 V005 刪除舊分類表之前）。
+- 子帳戶轉換（V004_Accounts，SA 子帳戶規格 3.3～3.5）：隨啟動時 Migration 執行。同一交易內建 `fund_account`、替已開通／停用／曾有紀錄的使用者各建一個「現金」預設帳戶、把全部紀錄（含垃圾桶）掛上去，核對每人筆數與金額，不符就 `RAISE EXCEPTION` 整批回滾（新版啟動失敗、舊版照常服務）。轉換時會清空對話上下文（D36）。
+  - **建議離峰部署**：切換期間舊版個體新增紀錄會因 `account_id` 必填而失敗（X22），開著的編輯表單送出會回 409，重新整理即可。
+  - 部署前：Cloud SQL 建隨選備份，並跑 SA 子帳戶規格 3.5 的「部署前」查詢記下每人筆數與金額；部署後跑「部署後」查詢比對，並確認 `audit_log` 有 `ACCOUNT_CONVERT`。
+  - **上線後作業**：管理員到「分類維護」把主分類「現金」「轉帳」改成真正的分類（例如「泌乳」「臨托」），否則「現金」會同時是主分類與帳戶名稱（SA 子帳戶 M4、T8）。
+  - 回退：先把程式回退到 V003 版映像（main `46a37bf`），在 Cloud SQL 建隨選備份後執行 `dotnet ef database update V003_CategoryTree`。使用者建的帳戶與每筆紀錄的帳戶對應留在 `zz_v004_fund_account`、`zz_v004_record_account`（只保留最近一次，V005 刪除）；重新套用 V004 會從每人一個「現金」重新開始。
+- Migrator（舊 SQLite 匯入）：全部紀錄掛到主管理員目前的預設帳戶（沒有就建「現金」），報告多 `DefaultAccount`，比對鍵多 `account:{帳戶名稱}`。
 
 ## 與 SA 規格的差異
+
+- 子帳戶 3.3：`ix_record_account` 建成 `(account_id, owner_user_id)` 而非只有 `account_id`。EF 會替複合外鍵 `fk_record_account` 自動要求同欄位的索引，合併成一個可讓模型與 Migration 一致（`migrations has-pending-model-changes` 無差異），也涵蓋刪除帳戶時的外鍵檢查。
+- 子帳戶 4.2：沒帶 `accountId` 時沿用既有模型驗證，`errors` 的鍵名是 `AccountId`（與 `MainCategoryId` 等既有欄位同一套），訊息為「請選擇帳戶」。
 
 - SA 2.4 建議使用 Anthropic .NET SDK；實作改以 `HttpClient` 直接呼叫 Messages API（相依少、易於測試替身），行為與規格相同。
 - SA 15.7「業務異動與 audit_log 同一次 SaveChanges」：紀錄修改、刪除、還原與新增主／子分類，稽核內容需要資料庫產生的值（xmin 版本、識別碼），改以**同一個交易**內兩次 SaveChanges 實作，任一步失敗整筆回復，效果與規格相同。

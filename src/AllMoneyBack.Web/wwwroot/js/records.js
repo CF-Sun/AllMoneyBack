@@ -1,7 +1,7 @@
 // 帳務紀錄：列表／月曆、篩選（含記錄人）、新增／編輯／刪除（只限自己的紀錄）
 (function () {
   "use strict";
-  const { api, esc, money, pad, today, uuid, toast, ownerLabel, lookupLabel } = window.AMB;
+  const { api, esc, money, pad, today, uuid, toast, ownerLabel, lookupLabel, accountLabel, me } = window.AMB;
   const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
   const TYPE_LABEL = { expense: "支出", income: "收入" };
 
@@ -13,6 +13,8 @@
     owner: "",
     main: "",
     sub: "",
+    account: "", // 帳戶篩選（只在記錄人＝自己時有效，C2）
+    accounts: [], // 自己的帳戶（含停用）：[{ id, name, sortOrder, isActive, isDefault }]
     records: [],
     tree: [], // 主／子分類樹（含停用）：[{ id, type, name, sortOrder, isActive, subs: [...] }]
     users: [],
@@ -40,8 +42,12 @@
     state.tree = await api("GET", "/api/categories?includeInactive=true");
   }
 
+  async function loadAccounts() {
+    state.accounts = await api("GET", "/api/accounts");
+  }
+
   async function loadMeta() {
-    const [, users] = await Promise.all([loadTree(), api("GET", "/api/users/options")]);
+    const [, users] = await Promise.all([loadTree(), api("GET", "/api/users/options"), loadAccounts()]);
     state.users = users;
     $("f-owner").innerHTML =
       '<option value="">全部人</option>' + users.map((u) => `<option value="${u.id}">${esc(u.name)}${u.isActive ? "" : "（已停用）"}</option>`).join("");
@@ -49,6 +55,17 @@
       '<option value="">全部主分類</option>' +
       state.tree.map((m) => `<option value="${m.id}">${TYPE_LABEL[m.type]}・${lookupLabel(m)}</option>`).join("");
     renderSubFilter();
+    renderAccountFilter();
+  }
+
+  // 帳戶篩選：只在記錄人選自己時顯示；切到別人或全部人時重設為「全部帳戶」並隱藏（C2、C3）
+  function renderAccountFilter() {
+    const el = $("f-account");
+    const self = state.owner === String(me);
+    if (!self) state.account = "";
+    el.classList.toggle("hidden", !self);
+    el.innerHTML = '<option value="">全部帳戶</option>' + state.accounts.map((a) => `<option value="${a.id}">${accountLabel(a)}</option>`).join("");
+    el.value = state.account;
   }
 
   // 子分類篩選依主分類連動：選了主分類只列它底下的子分類＋「未選子分類」；沒選主分類列全部（不能選「未選子分類」）
@@ -71,6 +88,7 @@
     if (state.owner) p.set("ownerId", state.owner);
     if (state.main) p.set("mainCategoryId", state.main);
     if (state.sub) p.set("subCategoryId", state.sub);
+    if (state.account && state.owner === String(me)) p.set("accountId", state.account);
     try {
       const data = await api("GET", `/api/records?${p}`);
       state.records = data.items;
@@ -89,7 +107,7 @@
       <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${income ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}" aria-hidden="true">${esc(badge)}</span>
       <div class="min-w-0 flex-1">
         <div class="truncate text-[15px] font-medium text-gray-900">${esc(r.note || "（無備註）")}</div>
-        <div class="truncate text-xs text-gray-500">${lookupLabel(r.mainCategory)}${r.subCategory ? `／${lookupLabel(r.subCategory)}` : ""}${src} · ${ownerLabel(r.owner)}</div>
+        <div class="truncate text-xs text-gray-500">${lookupLabel(r.mainCategory)}${r.subCategory ? `／${lookupLabel(r.subCategory)}` : ""} · ${accountLabel(r.account)}${src} · ${ownerLabel(r.owner)}</div>
       </div>
       <div class="shrink-0 text-right text-[15px] font-semibold ${income ? "text-green-600" : "text-gray-900"}">${income ? "+" : "-"}${money(r.amount)}</div>
       ${
@@ -224,7 +242,10 @@
       mainId: rec ? rec.mainCategory.id : null,
       subId: rec && rec.subCategory ? rec.subCategory.id : null,
       note: rec ? rec.note || "" : "",
+      // 新增預帶預設帳戶（B1）；編輯帶原帳戶
+      accountId: rec ? rec.account.id : (state.accounts.find((a) => a.isDefault) || state.accounts.find((a) => a.isActive))?.id ?? null,
     };
+    const originalAccount = rec ? rec.account : null;
     const original = { type: f.type, mainId: f.mainId, sub: rec ? rec.subCategory : null };
     if (!rec) f.mainId = mainsOf(f.type, null)[0]?.id ?? null;
 
@@ -250,6 +271,15 @@
         `<option value="" ${f.subId == null ? "selected" : ""}>不選</option>` +
         list.map((x) => `<option value="${x.id}" ${x.id === f.subId ? "selected" : ""}>${lookupLabel(x)}</option>`).join("")
       );
+    }
+
+    // 帳戶：只列自己啟用中的，依排序；編輯時原帳戶已停用仍以「名稱（已停用）」顯示並保持選取（B2）
+    function accountOptions() {
+      const list = state.accounts.filter((a) => a.isActive).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+      const keep = originalAccount && !list.some((a) => a.id === originalAccount.id) ? [originalAccount] : [];
+      const all = [...keep, ...list];
+      if (all.length === 0) return '<option value="">（沒有可用的帳戶）</option>';
+      return all.map((a) => `<option value="${a.id}" ${a.id === f.accountId ? "selected" : ""}>${accountLabel(a)}</option>`).join("");
     }
 
     function refreshSelects() {
@@ -289,6 +319,8 @@
             <div><label class="mb-1 block text-sm font-medium text-gray-600">子分類</label>
               <select name="subCategoryId" ${dis || (subChoices().length === 0 ? "disabled" : "")} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none disabled:text-gray-400">${subOptions()}</select></div>
           </div>
+          <div><label class="mb-1 block text-sm font-medium text-gray-600">帳戶</label>
+            <select name="accountId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${accountOptions()}</select></div>
           <div><label class="mb-1 block text-sm font-medium text-gray-600">備註</label>
             <input type="text" name="note" maxlength="200" value="${esc(f.note)}" placeholder="如：午餐、電費" ${dis}
               class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
@@ -334,6 +366,7 @@
       form.subCategoryId.disabled = subChoices().length === 0;
     });
     form.subCategoryId.addEventListener("change", () => (f.subId = Number(form.subCategoryId.value) || null));
+    form.accountId.addEventListener("change", () => (f.accountId = Number(form.accountId.value) || null));
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -349,12 +382,18 @@
         errEl.classList.remove("hidden");
         return;
       }
+      if (!form.accountId.value) {
+        errEl.textContent = "請選擇帳戶";
+        errEl.classList.remove("hidden");
+        return;
+      }
       const payload = {
         date: form.date.value,
         amount,
         type: f.type,
         mainCategoryId: Number(form.mainCategoryId.value),
         subCategoryId: form.subCategoryId.value ? Number(form.subCategoryId.value) : null,
+        accountId: Number(form.accountId.value),
         note: form.note.value.trim() || null,
       };
       const btn = form.querySelector(".save-btn");
@@ -375,6 +414,13 @@
           if (!state.tree.some((m) => m.id === f.mainId)) f.mainId = mainsOf(f.type, null)[0]?.id ?? null;
           if (!subChoices().some((x) => x.id === f.subId)) f.subId = null;
           refreshSelects();
+        }
+        if (err.code === "ACCOUNT_INACTIVE" || err.code === "ACCOUNT_INVALID") {
+          // 表單開著時帳戶被停用或刪除（X8）：重新載入帳戶清單讓使用者重選
+          await loadAccounts().catch(() => {});
+          if (!state.accounts.some((a) => a.id === f.accountId && (a.isActive || a.id === originalAccount?.id)))
+            f.accountId = (state.accounts.find((a) => a.isDefault) || {}).id ?? null;
+          form.accountId.innerHTML = accountOptions();
         }
         errEl.classList.remove("hidden");
         btn.disabled = false;
@@ -431,7 +477,12 @@
       render();
     })
   );
-  $("f-owner").addEventListener("change", (e) => ((state.owner = e.target.value), load()));
+  $("f-owner").addEventListener("change", (e) => {
+    state.owner = e.target.value;
+    renderAccountFilter();
+    void load();
+  });
+  $("f-account").addEventListener("change", (e) => ((state.account = e.target.value), load()));
   $("f-main").addEventListener("change", (e) => {
     state.main = e.target.value;
     state.sub = "";

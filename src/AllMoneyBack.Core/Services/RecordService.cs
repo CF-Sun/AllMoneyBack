@@ -15,6 +15,7 @@ public record RecordDto(
     string Type,
     CategoryRef MainCategory,
     CategoryRef? SubCategory,
+    AccountRef Account,
     string? Note,
     string Source,
     OwnerRef Owner,
@@ -51,6 +52,13 @@ public record RecordFilter
     /// <summary>子分類 id 任一符合（同名子分類可能在多個主分類底下，T6）</summary>
     public IReadOnlyCollection<int>? SubCategoryIds { get; init; }
     public long? OwnerId { get; init; }
+
+    /// <summary>[新增] 帳戶（US-30）。呼叫端須先以 AccountService.ResolveFilterAsync 驗證（D38）</summary>
+    public int? AccountId { get; init; }
+
+    /// <summary>[新增] 帳戶 id 任一符合（對話依名稱查詢，T3）</summary>
+    public IReadOnlyCollection<int>? AccountIds { get; init; }
+
     public string? Keyword { get; init; }
     public int? Limit { get; init; }
 }
@@ -66,6 +74,10 @@ public record RecordCreate
     public int? MainCategoryId { get; init; }
 
     public int? SubCategoryId { get; init; }
+
+    /// <summary>[新增] 帳戶；null = 本人的預設帳戶（只給對話記帳用；網站表單必填，US-29）</summary>
+    public int? AccountId { get; init; }
+
     public string? Note { get; init; }
 
     /// <summary>[新增] 冪等鍵（POST Idempotency-Key，SA 15.5）；null 表示不檢查</summary>
@@ -84,6 +96,9 @@ public record RecordPatch
     public bool SetNote { get; init; }
     public string? Note { get; init; }
 
+    /// <summary>[新增] 帳戶；null = 不變</summary>
+    public int? AccountId { get; init; }
+
     /// <summary>xmin 版本；null 表示不檢查（對話記帳由 EF 的 xmin concurrency token 檢查）</summary>
     public uint? Version { get; init; }
 }
@@ -91,6 +106,8 @@ public record RecordPatch
 /// <summary>帳務紀錄（US-05～US-07、US-11）</summary>
 public class RecordService(IAppDb db, AuditService audit, AppTime time)
 {
+    private readonly AccountService _accounts = new(db, audit, time);
+
     public const int MaxAmount = 99_999_999;
     public const int MaxNoteLength = 200;
     public const int TrashDays = 30;
@@ -104,6 +121,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         // 子分類的 isActive 回「可選」狀態：本身與主分類都啟用（SA 8.2）
         r.SubCategoryId is null ? null : new CategoryRef(r.SubCategoryId.Value, r.SubCategory?.Name ?? "",
             CategoryService.IsSelectable(r.SubCategory?.IsActive ?? false, r.MainCategory?.IsActive ?? false)),
+        new AccountRef(r.AccountId, r.Account?.Name ?? "", r.Account?.IsActive ?? false),
         r.Note,
         r.Source,
         new OwnerRef(r.OwnerUserId, r.Owner?.DisplayName ?? "", r.Owner?.Status == UserStatus.Active),
@@ -114,7 +132,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         r.DeletedAt);
 
     private IQueryable<LedgerRecord> WithRefs() =>
-        db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Owner);
+        db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Account).Include(r => r.Owner);
 
     /// <summary>查詢（所有人；可依人篩選，US-06）</summary>
     public async Task<RecordListResult> QueryAsync(long me, RecordFilter f, CancellationToken ct = default)
@@ -160,6 +178,9 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         if (f.MainCategoryIds is { } mids) q = q.Where(r => mids.Contains(r.MainCategoryId));
         if (f.SubCategoryIds is { } sids) q = q.Where(r => r.SubCategoryId != null && sids.Contains(r.SubCategoryId.Value));
         if (f.OwnerId is { } oid) q = q.Where(r => r.OwnerUserId == oid);
+        // [新增] 帳戶條件（C4：列表、對話查詢只在這裡套用）
+        if (f.AccountId is { } aid) q = q.Where(r => r.AccountId == aid);
+        if (f.AccountIds is { } aids) q = q.Where(r => aids.Contains(r.AccountId));
         if (!string.IsNullOrWhiteSpace(f.Keyword))
         {
             // ILIKE 參數化；跳脫 % _ \ 避免被當成萬用字元
@@ -200,6 +221,9 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
 
         var mainId = input.MainCategoryId ?? await DefaultMainCategoryIdAsync(input.Type, ct);
         await EnsureCategoriesAsync(input.Type, mainId, input.SubCategoryId, null, null, ct);
+        // 驗證順序：欄位格式 → 主／子分類 → 帳戶（SA 子帳戶 2.2）
+        var accountId = input.AccountId ?? await _accounts.DefaultIdAsync(me, AuditSources.FromRecordSource(source), ct);
+        await EnsureAccountAsync(me, accountId, null, ct);
 
         var now = time.UtcNow;
         var rec = new LedgerRecord
@@ -211,6 +235,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             TxnType = input.Type,
             MainCategoryId = mainId,
             SubCategoryId = input.SubCategoryId,
+            AccountId = accountId,
             Note = note,
             Source = source,
             ClientRequestId = input.ClientRequestId,
@@ -232,8 +257,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         }
         catch (DbUpdateException ex) when (DbErrors.IsForeignKeyViolation(ex))
         {
-            // 並發刪除或改動主／子分類（資料庫複合 FK，SA 2.2）
-            throw AppException.LookupInvalid();
+            // 並發刪除帳戶 → ACCOUNT_INVALID；並發刪除或改動主／子分類 → 沿用（資料庫複合 FK，SA 子帳戶 4.2）
+            throw DbErrors.IsRecordAccountFk(ex) ? AppException.AccountInvalid() : AppException.LookupInvalid();
         }
         finally
         {
@@ -291,6 +316,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             else subId = rec.SubCategoryId;
 
             await EnsureCategoriesAsync(newType, mainId, subId, typeChanged ? null : rec.MainCategoryId, typeChanged ? null : rec.SubCategoryId, ct);
+            var accountId = p.AccountId ?? rec.AccountId;
+            await EnsureAccountAsync(me, accountId, rec.AccountId, ct);
 
             // 2. 全部通過才賦值
             rec.Amount = amount;
@@ -299,6 +326,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             rec.TxnType = newType;
             rec.MainCategoryId = mainId;
             rec.SubCategoryId = subId;
+            rec.AccountId = accountId;
             rec.UpdatedAt = time.UtcNow;
 
             // 3. 異動與稽核同一個交易
@@ -314,7 +342,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
                 }
                 catch (DbUpdateException ex) when (DbErrors.IsForeignKeyViolation(ex))
                 {
-                    throw AppException.LookupInvalid();
+                    throw DbErrors.IsRecordAccountFk(ex) ? AppException.AccountInvalid() : AppException.LookupInvalid();
                 }
 
                 db.ClearTracker();
@@ -431,6 +459,17 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         var sub = await db.SubCategories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == sid, ct) ?? throw AppException.LookupInvalid();
         if (sub.MainCategoryId != mainId) throw AppException.SubcategoryMismatch();
         if (origSubId != sid && !CategoryService.IsSelectable(sub.IsActive, main.IsActive)) throw AppException.LookupInvalid();
+    }
+
+    /// <summary>
+    /// [新增] 帳戶驗證（SA 子帳戶 2.2，網站與對話共用，全系統只在這裡判斷）：
+    /// 必須是自己的帳戶（否則 ACCOUNT_INVALID）；啟用中，或等於這筆原本的帳戶（否則 ACCOUNT_INACTIVE）。
+    /// </summary>
+    public async Task EnsureAccountAsync(long me, int accountId, int? origAccountId, CancellationToken ct = default)
+    {
+        var a = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == accountId && x.UserId == me, ct)
+                ?? throw AppException.AccountInvalid();
+        if (!a.IsActive && origAccountId != accountId) throw AppException.AccountInactive();
     }
 
     private async Task<RecordDto?> LoadAsync(Guid id, long me, CancellationToken ct)

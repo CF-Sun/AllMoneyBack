@@ -15,6 +15,9 @@
         </select>
         <label class="sr-only" for="scope-user">選擇人員</label>
         <select id="scope-user" class="hidden h-11 min-w-0 flex-1 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:flex-none"></select>
+        @* 帳戶只在「我自己」時出現（C2）；網址參數 accountId *@
+        <label class="sr-only" for="scope-account">帳戶</label>
+        <select id="scope-account" class="h-11 min-w-0 flex-1 rounded-xl border-0 bg-surface px-3 text-sm shadow-sm focus:outline-none md:flex-none"><option value="">全部帳戶</option></select>
     </div>
 </div>
 

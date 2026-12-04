@@ -22,6 +22,8 @@ public enum UserAction
 /// <summary>使用者登入建立、狀態異動（US-01～US-04）</summary>
 public class UserService(IAppDb db, AuditService audit, AppTime time)
 {
+    private readonly AccountService _accounts = new(db, audit, time);
+
     /// <summary>advisory lock 編號：建立帳號序列化（SA 5.1）</summary>
     public const long SignInLockKey = 1001;
 
@@ -127,6 +129,8 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
             audit.Add(user.Id, AuditSources.Web, hasAdmin ? "USER_REGISTERED" : "ADMIN_BOOTSTRAPPED", "app_user",
                 user.Id.ToString(), after: new { role = (short)user.Role, status = (short)user.Status });
             await db.SaveChangesAsync(ct);
+            // [新增] 主管理員首次登入：同一個 advisory lock 交易內建立「現金」預設帳戶（D34-1）
+            if (user.Status == UserStatus.Active) await _accounts.EnsureDefaultAsync(user.Id, user.Id, AuditSources.Web, ct);
         }
 
         await tx.CommitAsync(ct);
@@ -174,19 +178,26 @@ public class UserService(IAppDb db, AuditService audit, AppTime time)
                      ?? throw AppException.NotFound("找不到該使用者");
 
         var now = time.UtcNow;
-        var affected = await db.Users
-            .Where(u => u.Id == targetId && u.Role != UserRole.Owner && expected.Contains(u.Status)) // [調整] 管理員也可停用／啟用，不改角色（D31）
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(u => u.Status, next)
-                .SetProperty(u => u.StatusChangedAt, now)
-                .SetProperty(u => u.StatusChangedBy, actorId)
-                .SetProperty(u => u.UpdatedAt, now), ct);
-        if (affected == 0)
-            throw new AppException(ErrorCodes.InvalidStateTransition, 409, "帳號狀態已改變，請重新整理");
+        // [調整] 狀態 UPDATE＋建立預設帳戶＋稽核在同一交易（SA 子帳戶 7、D34-2）
+        await DbTx.RunAsync(db, async () =>
+        {
+            var affected = await db.Users
+                .Where(u => u.Id == targetId && u.Role != UserRole.Owner && expected.Contains(u.Status)) // [調整] 管理員也可停用／啟用，不改角色（D31）
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(u => u.Status, next)
+                    .SetProperty(u => u.StatusChangedAt, now)
+                    .SetProperty(u => u.StatusChangedBy, actorId)
+                    .SetProperty(u => u.UpdatedAt, now), ct);
+            if (affected == 0)
+                throw new AppException(ErrorCodes.InvalidStateTransition, 409, "帳號狀態已改變，請重新整理");
 
-        audit.Add(actorId, AuditSources.Web, "USER_" + action.ToString().ToUpperInvariant(), "app_user", targetId.ToString(),
-            new { status = (short)before.Status }, new { status = (short)next });
-        await db.SaveChangesAsync(ct);
+            // 開通（核准、重新啟用）時沒有帳戶就建立「現金」；重新啟用的人原本就有帳戶，不會新增也不改預設
+            if (next == UserStatus.Active) await _accounts.EnsureDefaultAsync(targetId, actorId, AuditSources.Web, ct);
+
+            audit.Add(actorId, AuditSources.Web, "USER_" + action.ToString().ToUpperInvariant(), "app_user", targetId.ToString(),
+                new { status = (short)before.Status }, new { status = (short)next });
+            await db.SaveChangesAsync(ct);
+        }, ct);
 
         var after = await db.Users.AsNoTracking().FirstAsync(u => u.Id == targetId, ct);
         return ToDto(after);

@@ -19,6 +19,11 @@ public static class ErrorCodes
     public const string InvalidStateTransition = "INVALID_STATE_TRANSITION";
     public const string RateLimited = "RATE_LIMITED"; // [新增] SA 15.5
     public const string JobRunning = "JOB_RUNNING"; // [新增] SA 15.5
+    public const string AccountInvalid = "ACCOUNT_INVALID"; // [新增] V004 子帳戶
+    public const string AccountInactive = "ACCOUNT_INACTIVE";
+    public const string AccountIsDefault = "ACCOUNT_IS_DEFAULT";
+    public const string LastActiveAccount = "LAST_ACTIVE_ACCOUNT";
+    public const string AccountInUse = "ACCOUNT_IN_USE";
 }
 
 /// <summary>業務錯誤，由 Web 層轉為 { code, message, traceId } 回應</summary>
@@ -40,6 +45,11 @@ public class AppException(string code, int httpStatus, string message, IReadOnly
         => new(ErrorCodes.LookupInactiveOrTypeMismatch, 422, message);
 
     public static AppException SubcategoryMismatch() => new(ErrorCodes.SubcategoryMismatch, 422, "子分類不屬於所選的主分類");
+
+    /// <summary>[新增] 紀錄指定的帳戶不存在或不屬於自己（不透露別人的帳戶是否存在，SA 4.2）</summary>
+    public static AppException AccountInvalid() => new(ErrorCodes.AccountInvalid, 422, "帳戶不存在或不屬於你");
+
+    public static AppException AccountInactive(string message = "帳戶已停用，請選擇其他帳戶") => new(ErrorCodes.AccountInactive, 422, message);
 
     public static AppException Concurrency() => new(ErrorCodes.ConcurrencyConflict, 409, "資料已被其他人修改，請重新整理後再試");
 }

@@ -231,6 +231,66 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.ToTable("chat_message", (string)null);
                 });
 
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.FundAccount", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_default");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("fund_account_pkey");
+
+                    b.HasAlternateKey("Id", "UserId")
+                        .HasName("uq_fund_account_id_user");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_fund_account_user_default")
+                        .HasFilter("is_default");
+
+                    b.ToTable("fund_account", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_fund_account_default_active", "NOT is_default OR is_active");
+                        });
+                });
+
             modelBuilder.Entity("AllMoneyBack.Core.Domain.JobRun", b =>
                 {
                     b.Property<string>("JobName")
@@ -281,6 +341,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("account_id");
 
                     b.Property<int>("Amount")
                         .HasColumnType("integer")
@@ -347,6 +411,9 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                     b.HasIndex("OwnerUserId")
                         .HasDatabaseName("IX_ledger_record_owner_user_id");
+
+                    b.HasIndex("AccountId", "OwnerUserId")
+                        .HasDatabaseName("ix_record_account");
 
                     b.HasIndex("MainCategoryId", "TxnType");
 
@@ -583,6 +650,16 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.FundAccount", b =>
+                {
+                    b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fund_account_user_id_fkey");
+                });
+
             modelBuilder.Entity("AllMoneyBack.Core.Domain.LedgerRecord", b =>
                 {
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", "Owner")
@@ -590,6 +667,14 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasForeignKey("OwnerUserId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
+
+                    b.HasOne("AllMoneyBack.Core.Domain.FundAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId", "OwnerUserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_record_account");
 
                     b.HasOne("AllMoneyBack.Core.Domain.MainCategory", "MainCategory")
                         .WithMany()
@@ -605,6 +690,8 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasPrincipalKey("Id", "MainCategoryId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .HasConstraintName("fk_record_sub_category");
+
+                    b.Navigation("Account");
 
                     b.Navigation("MainCategory");
 

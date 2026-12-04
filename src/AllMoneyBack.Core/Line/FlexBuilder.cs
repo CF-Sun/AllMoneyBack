@@ -4,7 +4,7 @@ using AllMoneyBack.Core.Services;
 
 namespace AllMoneyBack.Core.Line;
 
-/// <summary>記帳確認 Flex 卡片：日期、形式、主分類、子分類（有才列）、備註（T7）</summary>
+/// <summary>記帳確認 Flex 卡片：日期、形式、主分類、子分類（有才列）、帳戶、備註（T7）</summary>
 public static class FlexBuilder
 {
     public static string Money(long n) => "$" + n.ToString("#,0", CultureInfo.InvariantCulture);
@@ -20,6 +20,7 @@ public static class FlexBuilder
             Row("主分類", r.MainCategory.Name),
         };
         if (r.SubCategory is not null) rows.Add(Row("子分類", r.SubCategory.Name));
+        rows.Add(Row("帳戶", AccountService.Label(r.Account))); // [新增] T7：子分類之後、備註之前
         if (!string.IsNullOrEmpty(r.Note)) rows.Add(Row("備註", r.Note));
 
         var alt = $"{title} {r.Date} {amountText} {r.Note ?? ""}".Trim();

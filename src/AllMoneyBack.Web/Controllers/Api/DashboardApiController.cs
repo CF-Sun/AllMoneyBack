@@ -12,7 +12,7 @@ namespace AllMoneyBack.Web.Controllers.Api;
 public class DashboardApiController(CurrentUser current, DashboardService dashboard, ILogger<DashboardApiController> logger) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Get([FromQuery] string? month, [FromQuery] string? scope, [FromQuery] string? userId, CancellationToken ct)
+    public async Task<IActionResult> Get([FromQuery] string? month, [FromQuery] string? scope, [FromQuery] string? userId, [FromQuery] string? accountId, CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
         var sw = Stopwatch.StartNew();
@@ -25,7 +25,7 @@ public class DashboardApiController(CurrentUser current, DashboardService dashbo
                 ? parsed
                 : throw AppException.Validation("請選擇要查看的人", new Dictionary<string, string> { ["userId"] = "請選擇要查看的人" });
 
-        var dto = await dashboard.BuildAsync(me.Id, m, s, uid, ct);
+        var dto = await dashboard.BuildAsync(me.Id, m, s, uid, ApiHelpers.ParseOptionalAccountId(accountId), ct);
         logger.LogInformation("Dashboard built {ElapsedMs}", sw.ElapsedMilliseconds); // 可觀測性：elapsedMs
         return Ok(dto);
     }
