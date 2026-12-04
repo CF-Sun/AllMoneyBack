@@ -463,7 +463,8 @@ public class QaProductionConfigTests
 
         var dev = await c.GetAsync("/auth/dev-login?lineUserId=Uhacker&name=x");
         var login = await c.GetAsync("/auth/login");
-        var health = await c.GetAsync("/healthz");
+        var health = await c.GetAsync("/health");
+        var healthz = await c.GetAsync("/healthz");
         var records = await c.GetAsync("/records");
         var api = await c.GetAsync("/api/records");
         var job = await c.PostAsync("/internal/jobs/backup", null);
@@ -474,6 +475,7 @@ public class QaProductionConfigTests
             Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(await login.Content.ReadAsStringAsync(), Does.Contain("尚未設定"));
             Assert.That(health.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(healthz.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(records.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
             Assert.That(records.Headers.Location?.OriginalString, Does.Contain("/auth/login"));
             Assert.That(api.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));

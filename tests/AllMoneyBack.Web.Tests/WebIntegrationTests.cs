@@ -151,8 +151,11 @@ public partial class WebIntegrationTests
             Assert.That(api.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(await CodeAsync(api), Is.EqualTo("AUTH_REQUIRED"));
         });
-        var health = await c.GetAsync("/healthz");
+        var health = await c.GetAsync("/health");
         Assert.That(health.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await health.Content.ReadAsStringAsync(), Does.Contain("\"status\":\"ok\""));
+        var healthz = await c.GetAsync("/healthz");
+        Assert.That(healthz.StatusCode, Is.EqualTo(HttpStatusCode.OK));
     }
 
     [Test]

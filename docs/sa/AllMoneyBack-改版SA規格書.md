@@ -1,6 +1,6 @@
 # AllMoneyBack 改版 SA 規格書
 
-- 版本：v1.1（2026-12-01 依 QA 報告修訂，見第 15 節；v1.0 定稿 2026-12-01 CfSun 確認）
+- 版本：v1.2（2026-12-04 健康檢查路徑改為 `/health`，`/healthz` 保留相容；v1.1 2026-12-01 依 QA 報告修訂，見第 15 節；v1.0 定稿 2026-12-01 CfSun 確認）
 - 日期：2026-12-01
 - 依據：[`docs/prd/AllMoneyBack-改版PM需求交付清單.md`](../prd/AllMoneyBack-改版PM需求交付清單.md)（US-01～US-15）、現行系統原始碼（`prisma/schema.prisma`、`lib/**`、`app/api/**`）與《記帳網站計畫規格書.md》v1.0
 - 目標架構：ASP.NET Core MVC（.NET 10, C#）+ PostgreSQL 16，部署於 GCP
@@ -481,7 +481,7 @@ sequenceDiagram
 
 實作：
 - 全域 `FallbackPolicy` = 已登入 且 `status=1`（自訂 `ActiveUserRequirement`，每次請求查 DB）。
-- 例外（`[AllowAnonymous]` 或專用 policy）：`/auth/*`、`/pending`（只需已登入）、`/webhooks/line`（驗簽）、`/internal/jobs/*`（OIDC）、`/healthz`、靜態檔、PWA manifest。
+- 例外（`[AllowAnonymous]` 或專用 policy）：`/auth/*`、`/pending`（只需已登入）、`/webhooks/line`（驗簽）、`/internal/jobs/*`（OIDC）、`/health`（與相容用的 `/healthz`）、靜態檔、PWA manifest。
 - `AdminOnly` policy：`role=1 && status=1`。
 - 擁有權：Service 層所有寫入方法簽章都帶 `currentUserId`，SQL 一律 `WHERE id=@id AND owner_user_id=@me`；DTO 沒有 owner 欄位，傳了也忽略。
 - 頁面：別人的紀錄不顯示編輯／刪除按鈕，點擊只開唯讀明細。
@@ -629,7 +629,8 @@ sequenceDiagram
 | DELETE | `/api/admin/{methods\|categories}/{id}` | 主管理員 | 刪除（未使用才可） | 09、10 |
 | POST | `/webhooks/line` | 驗簽 | LINE Webhook | 08 |
 | POST | `/internal/jobs/{name}` | Cloud Scheduler OIDC | 排程 | 14 |
-| GET | `/healthz` | 匿名 | 健康檢查（含 DB 連線） | |
+| GET | `/health` | 匿名 | 健康檢查（含 DB 連線）：連得上回 200 `{"status":"ok"}`，連不上回 503 | v1.2 新增；Cloud Run 前端會攔截 `/healthz`，對外驗證與 uptime check 一律用此路徑 |
+| GET | `/healthz` | 匿名 | 同 `/health`，保留相容（本機與內部探測） | 經 Cloud Run 對外存取可能回 Google 404，請求不會進容器 |
 
 ### 6.3 主要端點 Input / Output
 
@@ -781,7 +782,7 @@ GROUP BY 1;
 |---|---|---|---|
 | 0 | 前一天：在新環境用 `ledger.db` 複本跑 `--dry-run`，確認通過 | dev | 報告全部相等 |
 | 1 | 確認 LINE Login channel 與 Bot 在同一 Provider（2.1） | CfSun | |
-| 2 | 依第 14 節完成 GCP 建置，部署新版；`allmoneyback.howhan.com.tw` 網域對應與憑證生效 | devops／CfSun | `https://allmoneyback.howhan.com.tw/healthz` 回 200 |
+| 2 | 依第 14 節完成 GCP 建置，部署新版；`allmoneyback.howhan.com.tw` 網域對應與憑證生效 | devops／CfSun | `https://allmoneyback.howhan.com.tw/health` 回 200 |
 | 3 | 公告停機；舊系統 `pm2 stop allmoneyback`（停止寫入與排程） | CfSun | 舊網址無法連線 |
 | 4 | 複製最終的 `prisma/ledger.db`，計算 SHA-256 留存 | CfSun | |
 | 5 | 舊網址 `allmoneyback.newsafety.hk` 不再使用；IIS 站台改成顯示「系統已搬到 https://allmoneyback.howhan.com.tw」並 301 轉址 | CfSun | 舊網址轉到新網址 |
@@ -960,7 +961,7 @@ gcloud beta run domain-mappings create --service=allmoneyback --domain=$DOMAIN -
 ```
 
 3. 到 `howhan.com.tw` 的 DNS 管理處新增 `CNAME allmoneyback → ghs.googlehosted.com.`。
-4. 等代管憑證生效（通常 15 分鐘～數小時），確認 `https://allmoneyback.howhan.com.tw/healthz` 回 200。
+4. 等代管憑證生效（通常 15 分鐘～數小時），確認 `https://allmoneyback.howhan.com.tw/health` 回 200。
 
 > 若該區域不支援網域對應，改建全域外部 HTTPS 負載平衡器（Serverless NEG＋Google 代管憑證），DNS 改為 A 紀錄指向負載平衡器 IP。
 
@@ -1011,7 +1012,7 @@ gcloud run jobs execute amb-migrator --region=$REGION --wait
 
 ### 14.13 上架檢查表
 
-- [ ] `https://allmoneyback.howhan.com.tw` 憑證有效，`/healthz` 200
+- [ ] `https://allmoneyback.howhan.com.tw` 憑證有效，`/health` 200
 - [ ] 主管理員 LINE 登入成功，`/admin/users` 可進入
 - [ ] Bot 認得主管理員（9.4 步驟 8）
 - [ ] Migrator 報告筆數、金額全部相等
