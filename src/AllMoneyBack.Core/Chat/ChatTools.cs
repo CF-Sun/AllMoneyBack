@@ -22,8 +22,16 @@ public static class ChatTools
         }));
     }
 
-    public static string SystemPrompt(DateOnly today, CategoryTree tree)
+    /// <summary>[新增] 啟用中的帳戶清單，預設帳戶加註（T1）</summary>
+    public static string AccountsText(IReadOnlyList<FundAccount>? accounts)
     {
+        var active = (accounts ?? []).Where(a => a.IsActive).OrderBy(a => a.SortOrder).ThenBy(a => a.Id).ToList();
+        return active.Count == 0 ? "- （無）" : string.Join("\n", active.Select(a => a.IsDefault ? $"- {a.Name}（預設）" : $"- {a.Name}"));
+    }
+
+    public static string SystemPrompt(DateOnly today, CategoryTree tree, IReadOnlyList<FundAccount>? accounts = null)
+    {
+        var defaultAccount = accounts?.FirstOrDefault(a => a.IsDefault)?.Name ?? AccountService.DefaultName;
         var defaultExpense = tree.ActiveMains(TxnType.Expense).FirstOrDefault()?.Name ?? "（無）";
         var defaultIncome = tree.ActiveMains(TxnType.Income).FirstOrDefault()?.Name ?? "（無）";
 
@@ -37,6 +45,9 @@ public static class ChatTools
             {TreeText(tree, TxnType.Expense)}
             ### 收入
             {TreeText(tree, TxnType.Income)}
+
+            ## 使用者的帳戶（錢放在哪裡，只能用以下名稱）
+            {AccountsText(accounts)}
 
             ## 規則
             1. 使用者以自然語言記帳，例如「今天午餐120」→ 呼叫 add_record。
@@ -54,13 +65,17 @@ public static class ChatTools
             8. 金額一律為整數（元，新台幣）。「收入」如薪水、服務收費、發票中獎等用 type=income；支出與收入稱為「形式」。
             9. 工具回傳錯誤（例如主分類或子分類已停用、與形式不符、找不到）時，向使用者說明並請他從可用清單中重新選擇。
             10. 與記帳無關的請求，禮貌說明你只協助記帳。
+            11. 帳戶＝錢從哪裡進出（例如現金、郵局、信用卡、某銀行）；主分類＝這筆錢的用途。兩者不同，即使名稱相同（例如「現金」同時是帳戶與主分類）也要分開判斷。
+               - 使用者提到錢從哪裡來、付到哪裡時，一定要帶 account（即使不在上面的清單中，照使用者講的名稱帶）；沒提到就不帶，系統會記到預設帳戶「{defaultAccount}」。
+               - 工具回傳找不到帳戶或帳戶已停用的錯誤時，必須反問使用者要記到哪個帳戶，不可自己改用其他帳戶重試。
+               - 修改帳戶用 update_record 的 account；查某個帳戶的紀錄用 query_records 的 account。
 
             ## 回覆風格
             - 繁體中文（台灣用語），精簡友善，適合在 LINE 上閱讀（避免 Markdown 表格，可用「•」列點）。
-            - 新增成功後回覆確認，例如：「已記一筆：7/16 午餐 -$120（餐飲／午餐）」；沒有子分類時寫「（餐飲）」。
-            - 修改成功後顯示前後對照。
+            - 新增成功後回覆確認，一定要註明帳戶，例如：「已記一筆：7/16 午餐 -$120（餐飲／午餐），記到【郵局】」；沒有子分類時寫「（餐飲）」。帳戶名稱一律用【】括起來。
+            - 修改成功後顯示前後對照；改了帳戶時寫「帳戶由【現金】改為【郵局】」。
             - update_record 回傳 adjusted 時（系統自動調整了主分類或子分類），必須逐項告訴使用者改了什麼，例如「主分類由 餐飲 改為 薪資」「子分類由 早餐 改為 未選子分類」。
-            - 用詞一律為「形式」「主分類」「子分類」。
+            - 用詞一律為「形式」「主分類」「子分類」「帳戶」（不要說成「帳號」）。
             - 不要在回覆中出現紀錄 id 這種技術細節。
             """;
     }
@@ -102,6 +117,8 @@ public static class ChatTools
                         ["main_category"] = Str("主分類名稱，必須是該形式啟用中的主分類", mainNames),
                         ["sub_category"] = Str("子分類名稱，必須在所選主分類底下且啟用；無關則省略", subNames),
                         ["note"] = Str("備註，如「午餐」「電費」，從使用者訊息中擷取"),
+                        // 不設 enum：對不到的名稱也要送到伺服器，由伺服器回錯誤讓 Claude 反問（SA 子帳戶 4.6）
+                        ["account"] = Str("帳戶名稱（錢從哪裡付出或進到哪裡，例如現金、郵局、信用卡）；使用者沒提到就省略，系統記到預設帳戶"),
                     },
                     ["required"] = new JsonArray("amount"),
                 },
@@ -122,6 +139,7 @@ public static class ChatTools
                         ["main_category"] = Str("新主分類名稱", mainNames),
                         ["sub_category"] = Str("新子分類名稱；「none」表示不選子分類", subNames.Append("none")),
                         ["note"] = Str("新備註"),
+                        ["account"] = Str("新帳戶名稱；沒給表示不變"),
                     },
                     ["required"] = new JsonArray("id"),
                 },
@@ -144,7 +162,7 @@ public static class ChatTools
             new JsonObject
             {
                 ["name"] = "query_records",
-                ["description"] = "查詢自己的帳務紀錄，可依日期範圍、關鍵字（備註）、形式、主分類、子分類過濾。回傳 count／total_expense／total_income（全部符合條件的筆數與合計）、returned（實際列出筆數，最多 limit）、truncated（是否只列出部分）與紀錄清單（含 id）。用於回答查詢、或在修改／刪除前找出目標紀錄。",
+                ["description"] = "查詢自己的帳務紀錄，可依日期範圍、關鍵字（備註）、形式、主分類、子分類、帳戶過濾。回傳 count／total_expense／total_income（全部符合條件的筆數與合計）、returned（實際列出筆數，最多 limit）、truncated（是否只列出部分）與紀錄清單（含 id）。用於回答查詢、或在修改／刪除前找出目標紀錄。",
                 ["input_schema"] = new JsonObject
                 {
                     ["type"] = "object",
@@ -156,6 +174,7 @@ public static class ChatTools
                         ["type"] = TypeEnum("形式"),
                         ["main_category"] = Str("主分類名稱", allMainNames),
                         ["sub_category"] = Str("子分類名稱（同名跨多個主分類時全部列入）；「none」= 未選子分類", allSubNames.Append("none")),
+                        ["account"] = Str("帳戶名稱（含已停用的帳戶）"),
                         ["limit"] = Int("最多列出筆數，預設 50；不影響 count 與合計"),
                     },
                 },

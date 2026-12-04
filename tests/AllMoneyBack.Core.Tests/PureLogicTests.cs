@@ -71,7 +71,7 @@ public class PureLogicTests
     [Test]
     public void CsvHeader_UsesNewWording()
     {
-        Assert.That(ReportService.CsvHeader, Is.EqualTo(new[] { "日期", "形式", "金額", "主分類", "子分類", "備註", "記錄人", "來源", "建立時間" }));
+        Assert.That(ReportService.CsvHeader, Is.EqualTo(new[] { "日期", "形式", "金額", "主分類", "子分類", "帳戶", "備註", "記錄人", "來源", "建立時間" }));
         Assert.That(string.Join(",", ReportService.CsvHeader), Does.Not.Contain("方式").And.Not.Contain("類型"));
         Assert.That(ReportService.CsvHeader, Does.Contain("記錄人"));
     }
@@ -186,7 +186,7 @@ public class PureLogicTests
     public void FlexCard_UsesCategoryWording()
     {
         var dto = new RecordDto(Guid.NewGuid(), "2026-12-01", 120, "expense", new CategoryRef(1, "餐飲", true), new CategoryRef(2, "午餐", true),
-            "午餐", "line", new OwnerRef(1, "A", true), true, "1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null);
+            new AccountRef(3, "郵局", true), "午餐", "line", new OwnerRef(1, "A", true), true, "1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null);
         var json = FlexBuilder.RecordCard("已記帳 ✅", dto).ToJsonString(new System.Text.Json.JsonSerializerOptions
         {
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,

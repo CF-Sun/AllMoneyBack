@@ -20,4 +20,13 @@ internal static class ApiHelpers
             : throw AppException.Validation("形式需為 expense 或 income", new Dictionary<string, string> { ["type"] = "需為 expense 或 income" });
 
     public static TxnType? ParseOptionalType(string? s) => string.IsNullOrWhiteSpace(s) ? null : ParseType(s);
+
+    /// <summary>[新增] 篩選用 accountId（字串 → int；格式錯誤回 400，SA 子帳戶 4.3）</summary>
+    public static int? ParseOptionalAccountId(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        return int.TryParse(s.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id)
+            ? id
+            : throw AppException.Validation("accountId 格式錯誤", new Dictionary<string, string> { ["accountId"] = "格式錯誤" });
+    }
 }

@@ -43,13 +43,14 @@ public partial class WebIntegrationTests
         using var c = await ApprovedUserAsync("Uv11_idem", "V11 冪等");
         var token = await CsrfAsync(c);
         var mainCategoryId = await FirstMainIdAsync(c);
+        var accountId = await DefaultAccountIdAsync(c);
         var key = Guid.NewGuid().ToString();
 
         HttpRequestMessage Post(string idemKey)
         {
             var req = new HttpRequestMessage(HttpMethod.Post, "/api/records")
             {
-                Content = JsonContent.Create(new { date = "2026-12-10", amount = 77, type = "expense", mainCategoryId, note = "冪等測試" }),
+                Content = JsonContent.Create(new { date = "2026-12-10", amount = 77, type = "expense", mainCategoryId, accountId, note = "冪等測試" }),
             };
             req.Headers.Add("RequestVerificationToken", token);
             req.Headers.Add("Idempotency-Key", idemKey);

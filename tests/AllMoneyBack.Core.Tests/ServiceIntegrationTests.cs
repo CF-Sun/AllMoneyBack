@@ -371,7 +371,7 @@ public class ServiceIntegrationTests
         var lines = csv.TrimStart('﻿').Split("\r\n");
         Assert.Multiple(() =>
         {
-            Assert.That(csv, Does.StartWith("﻿日期,形式,金額,主分類,子分類,備註,記錄人,來源,建立時間"));
+            Assert.That(csv, Does.StartWith("﻿日期,形式,金額,主分類,子分類,帳戶,備註,記錄人,來源,建立時間"));
             Assert.That(lines, Has.Length.EqualTo(4));
             Assert.That(lines[1], Does.Contain(",'=HYPERLINK(),主管理員,"));
             Assert.That(lines[3], Does.Contain("一般人"));

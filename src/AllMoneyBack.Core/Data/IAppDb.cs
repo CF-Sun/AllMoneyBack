@@ -11,6 +11,7 @@ public interface IAppDb
     DbSet<MainCategory> MainCategories { get; }
     DbSet<SubCategory> SubCategories { get; }
     DbSet<LedgerRecord> Records { get; }
+    DbSet<FundAccount> Accounts { get; }
     DbSet<UserSetting> UserSettings { get; }
     DbSet<BudgetAlert> BudgetAlerts { get; }
     DbSet<ChatMessage> ChatMessages { get; }

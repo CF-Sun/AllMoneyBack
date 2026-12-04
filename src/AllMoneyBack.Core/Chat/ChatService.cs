@@ -25,6 +25,7 @@ public class ChatService(
     CategoryService categories,
     RecordService records,
     BudgetService budget,
+    AccountService accounts,
     AppTime time,
     ChatOptions options,
     ILogger<ChatService> logger)
@@ -40,9 +41,12 @@ public class ChatService(
 
         var source = channel == ChannelLine ? RecordSources.Line : RecordSources.WebChat;
         var tree = await categories.SnapshotAsync(ct);
-        var system = ChatTools.SystemPrompt(time.Today, tree);
+        // [新增] 對話開始時補建預設帳戶（D34-3），並讀取本人帳戶（含停用，T1）
+        await accounts.EnsureDefaultAsync(user.Id, user.Id, AuditSources.FromRecordSource(source), ct);
+        var myAccounts = await accounts.SnapshotAsync(user.Id, ct);
+        var system = ChatTools.SystemPrompt(time.Today, tree, myAccounts);
         var tools = ChatTools.Build(tree);
-        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget);
+        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts);
 
         var past = await history.LoadAsync(user.Id, channel, ct);
         var newMessages = new List<StoredMessage> { new("user", JsonValue.Create(userText)!, "turn") };
@@ -60,7 +64,7 @@ public class ChatService(
                 if (iterations >= MaxToolIterations)
                 {
                     // [調整] BUG-02：達上限時不存最後一則 tool_use（沒有對應的 tool_result 會讓下一輪 API 回 400），改存明確提示
-                    var capped = StepLimitReply(added.Count);
+                    var capped = EnsureAccountMentioned(StepLimitReply(added.Count), added);
                     newMessages.Add(new StoredMessage("assistant", JsonValue.Create(capped)!, "part"));
                     await history.AppendAsync(user.Id, channel, newMessages, ct);
                     return new ChatResult(capped, added);
@@ -95,6 +99,7 @@ public class ChatService(
             var finalContent = response["content"]?.AsArray() ?? [];
             var text = ExtractText(finalContent);
             if (string.IsNullOrEmpty(text)) text = "（已完成）";
+            text = EnsureAccountMentioned(text, added);
             newMessages.Add(new StoredMessage("assistant", finalContent.DeepClone(), "part"));
             await history.AppendAsync(user.Id, channel, newMessages, ct);
             return new ChatResult(text, added);
@@ -120,6 +125,16 @@ public class ChatService(
 
             return new ChatResult(friendly, added);
         }
+    }
+
+    /// <summary>
+    /// [新增] D41：本輪新增的每筆紀錄，若回覆文字不含「【帳戶名稱】」，在末尾補「已記到【X】」（同帳戶多筆只補一次）
+    /// </summary>
+    public static string EnsureAccountMentioned(string reply, IReadOnlyList<RecordDto> added)
+    {
+        var missing = added.Select(r => r.Account.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct()
+            .Where(n => !reply.Contains($"【{n}】", StringComparison.Ordinal)).ToList();
+        return missing.Count == 0 ? reply : reply + "\n已記到" + string.Join("、", missing.Select(n => $"【{n}】"));
     }
 
     /// <summary>[新增] BUG-02：工具步驟達上限時的回覆，附本輪已記筆數</summary>

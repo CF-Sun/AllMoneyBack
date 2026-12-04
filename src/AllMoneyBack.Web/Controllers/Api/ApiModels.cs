@@ -21,6 +21,10 @@ public class RecordRequest
 
     public int? SubCategoryId { get; set; }
 
+    /// <summary>[新增] 帳戶（必填，US-29）；舊版前端沒送回 400</summary>
+    [Required(ErrorMessage = "請選擇帳戶")]
+    public int? AccountId { get; set; }
+
     [StringLength(200, ErrorMessage = "最多 200 字")]
     public string? Note { get; set; }
 
@@ -65,6 +69,24 @@ public class CategoryActiveRequest
 }
 
 public class CategoryOrderRequest
+{
+    [Required(ErrorMessage = "必填")]
+    public List<int>? Ids { get; set; }
+}
+
+/// <summary>[新增] 帳戶新增／改名</summary>
+public class AccountNameRequest
+{
+    public string? Name { get; set; }
+}
+
+public class AccountActiveRequest
+{
+    [Required(ErrorMessage = "必填")]
+    public bool? IsActive { get; set; }
+}
+
+public class AccountOrderRequest
 {
     [Required(ErrorMessage = "必填")]
     public List<int>? Ids { get; set; }

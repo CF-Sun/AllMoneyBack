@@ -139,6 +139,10 @@ public class LedgerRecord
     public TxnType TxnType { get; set; } = TxnType.Expense;
     public int MainCategoryId { get; set; }
     public int? SubCategoryId { get; set; }
+
+    /// <summary>[新增] V004：紀錄的帳戶（必填，必須屬於紀錄的擁有者，US-29）</summary>
+    public int AccountId { get; set; }
+
     public string? Note { get; set; }
     public string Source { get; set; } = RecordSources.WebForm;
 
@@ -155,6 +159,23 @@ public class LedgerRecord
     public AppUser? Owner { get; set; }
     public MainCategory? MainCategory { get; set; }
     public SubCategory? SubCategory { get; set; }
+    public FundAccount? Account { get; set; }
+}
+
+/// <summary>
+/// [新增] 帳戶（fund_account，V004）：錢放在哪裡（現金、郵局、信用卡）。每人私有（US-27）。
+/// 不叫 account，避免與登入「帳號」（app_user）混淆（D32）。
+/// </summary>
+public class FundAccount
+{
+    public int Id { get; set; }
+    public long UserId { get; set; }
+    public string Name { get; set; } = "";
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+    public bool IsDefault { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 public class UserSetting

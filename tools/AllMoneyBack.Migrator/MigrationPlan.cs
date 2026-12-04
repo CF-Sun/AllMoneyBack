@@ -188,8 +188,8 @@ public static partial class MigrationPlanner
         _ => throw new FormatException($"時間格式不合法：{value}"),
     };
 
-    /// <summary>來源端（轉換後、將寫入的資料）彙總</summary>
-    public static Summary Summarize(IEnumerable<PlannedRecord> records)
+    /// <summary>來源端（轉換後、將寫入的資料）彙總。[調整] V004：全部紀錄掛到 defaultAccountName，另加 account:{名稱}（SA 子帳戶 3.6）</summary>
+    public static Summary Summarize(IEnumerable<PlannedRecord> records, string? defaultAccountName = null)
     {
         var rows = new Dictionary<string, (long, long)>();
 
@@ -207,6 +207,7 @@ public static partial class MigrationPlanner
             Add($"{bucket}:{type}", r.Amount);
             Add($"main:{type}:{r.MainName}", r.Amount);
             Add($"sub:{type}:{r.MainName}:{r.SubName ?? "(未選子分類)"}", r.Amount);
+            if (defaultAccountName is not null) Add($"account:{defaultAccountName}", r.Amount);
         }
 
         return new Summary(rows);

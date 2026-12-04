@@ -29,7 +29,13 @@ public record MigrationReport(
     IReadOnlyDictionary<string, long[]> Target,
     IReadOnlyDictionary<string, int> MainCategoryIds,
     IReadOnlyDictionary<string, int> SubCategoryIds,
-    double ElapsedSeconds);
+    double ElapsedSeconds)
+{
+    /// <summary>[新增] V004：紀錄掛上的主管理員預設帳戶；created = 本次才建立（SA 子帳戶 3.6）</summary>
+    public DefaultAccountInfo? DefaultAccount { get; init; }
+}
+
+public record DefaultAccountInfo(int Id, string Name, bool Created);
 
 /// <summary>
 /// SQLite → PostgreSQL 一次性搬遷（SA 9.2）。前置檢查 → 讀取驗證 → 單一交易寫入 → 同交易內比對 → COMMIT／ROLLBACK。
@@ -100,9 +106,13 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
         foreach (var sub in tree.Subs)
             subIds[$"{sub.Type}:{sub.MainName}:{sub.Name}"] = await InsertSubAsync(pg, tx, mainIds[$"{sub.Type}:{sub.MainName}"], sub.Name, sub.Sort, adminId, ct);
 
+        // [新增] V004：全部紀錄掛到主管理員目前的預設帳戶；沒有就建「現金」（fund_account 不要求空表）
+        var account = await EnsureDefaultAccountAsync(pg, tx, adminId, ct);
+        log.WriteLine($"紀錄帳戶：{account.Name}（id {account.Id}{(account.Created ? "，本次建立" : "")}）");
+
         await using (var cmd = new NpgsqlCommand(
-                         "INSERT INTO ledger_record (id, owner_user_id, record_date, amount, txn_type, main_category_id, sub_category_id, note, source, deleted_at, created_at, updated_at) " +
-                         "VALUES (@id, @owner, @date, @amount, @type, @main, @sub, @note, @source, @deleted, @created, @updated)", pg, tx))
+                         "INSERT INTO ledger_record (id, owner_user_id, record_date, amount, txn_type, main_category_id, sub_category_id, account_id, note, source, deleted_at, created_at, updated_at) " +
+                         "VALUES (@id, @owner, @date, @amount, @type, @main, @sub, @account, @note, @source, @deleted, @created, @updated)", pg, tx))
         {
             var pId = cmd.Parameters.Add("id", NpgsqlDbType.Uuid);
             var pOwner = cmd.Parameters.Add("owner", NpgsqlDbType.Bigint);
@@ -111,6 +121,7 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             var pType = cmd.Parameters.Add("type", NpgsqlDbType.Smallint);
             var pMain = cmd.Parameters.Add("main", NpgsqlDbType.Integer);
             var pSub = cmd.Parameters.Add("sub", NpgsqlDbType.Integer);
+            var pAccount = cmd.Parameters.Add("account", NpgsqlDbType.Integer);
             var pNote = cmd.Parameters.Add("note", NpgsqlDbType.Varchar);
             var pSource = cmd.Parameters.Add("source", NpgsqlDbType.Varchar);
             var pDeleted = cmd.Parameters.Add("deleted", NpgsqlDbType.TimestampTz);
@@ -126,6 +137,7 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
                 pType.Value = r.TxnType;
                 pMain.Value = mainIds[$"{r.TxnType}:{r.MainName}"];
                 pSub.Value = r.SubName is null ? DBNull.Value : subIds[$"{r.TxnType}:{r.MainName}:{r.SubName}"];
+                pAccount.Value = account.Id;
                 pNote.Value = (object?)r.Note ?? DBNull.Value;
                 pSource.Value = r.Source;
                 pDeleted.Value = r.DeletedAt is { } d ? d.UtcDateTime : DBNull.Value;
@@ -157,7 +169,7 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             await cmd.ExecuteNonQueryAsync(ct);
         }
 
-        var source = MigrationPlanner.Summarize(plan.Records);
+        var source = MigrationPlanner.Summarize(plan.Records, account.Name);
         await using (var cmd = new NpgsqlCommand(
                          "INSERT INTO audit_log (actor_user_id, source, action, entity_type, entity_id, after_data) VALUES (@u, 'MIGRATION', 'MIGRATE_SQLITE', 'ledger_record', '*', @after::jsonb)", pg, tx))
         {
@@ -182,7 +194,26 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
         return new MigrationReport(dryRun, commit, exit, adminId, legacy.Count, plan.Records.Count, plan.SkippedOldTrash, [], diffs,
             source.Rows.ToDictionary(kv => kv.Key, kv => new[] { kv.Value.Count, kv.Value.Amount }),
             target.Rows.ToDictionary(kv => kv.Key, kv => new[] { kv.Value.Count, kv.Value.Amount }),
-            mainIds, subIds, sw.Elapsed.TotalSeconds);
+            mainIds, subIds, sw.Elapsed.TotalSeconds) { DefaultAccount = account };
+    }
+
+    /// <summary>主管理員的預設帳戶（交易內）；沒有就以 V004 第 2 步同樣的值新增「現金」預設帳戶</summary>
+    private static async Task<DefaultAccountInfo> EnsureDefaultAccountAsync(NpgsqlConnection pg, NpgsqlTransaction tx, long adminId, CancellationToken ct)
+    {
+        await using (var cmd = new NpgsqlCommand("SELECT id, name FROM fund_account WHERE user_id = @u AND is_default", pg, tx))
+        {
+            cmd.Parameters.AddWithValue("u", adminId);
+            await using var rd = await cmd.ExecuteReaderAsync(ct);
+            if (await rd.ReadAsync(ct)) return new DefaultAccountInfo(rd.GetInt32(0), rd.GetString(1), false);
+        }
+
+        await using (var cmd = new NpgsqlCommand(
+                         "INSERT INTO fund_account (user_id, name, sort_order, is_active, is_default) VALUES (@u, @n, 10, true, true) RETURNING id", pg, tx))
+        {
+            cmd.Parameters.AddWithValue("u", adminId);
+            cmd.Parameters.AddWithValue("n", "現金");
+            return new DefaultAccountInfo((int)(await cmd.ExecuteScalarAsync(ct))!, "現金", true);
+        }
     }
 
     private static async Task<int> InsertMainAsync(NpgsqlConnection pg, NpgsqlTransaction tx, short type, string name, int sort, long adminId, CancellationToken ct)
@@ -213,11 +244,12 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             SELECT CASE WHEN r.deleted_at IS NULL THEN 'live' ELSE 'trash' END AS bucket,
                    CASE r.txn_type WHEN 1 THEN 'expense' ELSE 'income' END AS type,
                    m.name AS main, coalesce(s.name, '(未選子分類)') AS sub,
-                   count(*) AS cnt, sum(r.amount) AS amount
+                   count(*) AS cnt, sum(r.amount) AS amount, a.name AS account
             FROM ledger_record r
             JOIN txn_main_category m ON m.id = r.main_category_id
             LEFT JOIN txn_sub_category s ON s.id = r.sub_category_id
-            GROUP BY 1, 2, 3, 4
+            JOIN fund_account a ON a.id = r.account_id
+            GROUP BY 1, 2, 3, 4, 7
             """;
         var rows = new Dictionary<string, (long, long)>();
 
@@ -239,6 +271,7 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             Add($"{bucket}:{type}", cnt, amount);
             Add($"main:{type}:{rd.GetString(2)}", cnt, amount);
             Add($"sub:{type}:{rd.GetString(2)}:{rd.GetString(3)}", cnt, amount);
+            Add($"account:{rd.GetString(6)}", cnt, amount);
         }
 
         return new Summary(rows);

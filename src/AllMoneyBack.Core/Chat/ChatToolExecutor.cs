@@ -18,8 +18,12 @@ public class ChatToolExecutor(
     string source,
     CategoryTree tree,
     RecordService records,
-    BudgetService budget)
+    BudgetService budget,
+    IReadOnlyList<FundAccount>? accounts = null)
 {
+    /// <summary>[新增] 本人全部帳戶（含停用）。工具只會在這份清單中比對，不會碰到別人的帳戶</summary>
+    private readonly IReadOnlyList<FundAccount> _accounts = accounts ?? [];
+
     private static readonly JsonSerializerOptions JsonOpts = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private const string NotFoundMessage = "找不到該筆紀錄";
 
@@ -72,6 +76,9 @@ public class ChatToolExecutor(
         }
         else if (mainName is not null) mainId = ResolveActiveMain(type, mainName).Id;
 
+        var accountName = Str(input, "account");
+        int? accountId = accountName is null ? null : ResolveAccount(accountName, null).Id;
+
         var rec = await records.CreateAsync(me, new RecordCreate
         {
             Date = ParseDate(Str(input, "date")),
@@ -79,6 +86,7 @@ public class ChatToolExecutor(
             Type = type,
             MainCategoryId = mainId, // null = 預設排序第一的啟用主分類（Q1）
             SubCategoryId = subId,
+            AccountId = accountId, // null = 預設帳戶（T4）
             Note = Str(input, "note"),
         }, source, ct);
         await budget.CheckAsync(me, ct);
@@ -87,7 +95,7 @@ public class ChatToolExecutor(
         {
             ok = true,
             record = Brief(rec),
-            defaults_applied = new { date = !input.ContainsKey("date"), main_category = mainId is null },
+            defaults_applied = new { date = !input.ContainsKey("date"), main_category = mainId is null, account = accountId is null },
         }, rec);
     }
 
@@ -131,6 +139,9 @@ public class ChatToolExecutor(
             }
         }
 
+        var accountName = Str(input, "account");
+        int? accountId = accountName is null ? null : ResolveAccount(accountName, current.Account.Id).Id;
+
         var (before, after) = await records.UpdateAsync(me, id, new RecordPatch
         {
             Date = ParseDate(Str(input, "date")),
@@ -141,6 +152,7 @@ public class ChatToolExecutor(
             SubCategoryId = subId,
             SetNote = input.ContainsKey("note"),
             Note = Str(input, "note"),
+            AccountId = accountId,
         }, source, ct);
         await budget.CheckAsync(me, ct);
 
@@ -199,6 +211,15 @@ public class ChatToolExecutor(
             if (subIds.Count == 0) throw new ToolInputException($"找不到子分類「{subName}」");
         }
 
+        // [新增] 依帳戶查詢（含停用帳戶，D40）
+        IReadOnlyCollection<int>? accountIds = null;
+        if (Str(input, "account") is { } accountName)
+        {
+            var key = AccountService.MatchKey(accountName);
+            accountIds = _accounts.Where(a => AccountService.MatchKey(a.Name) == key).Select(a => a.Id).ToList();
+            if (accountIds.Count == 0) throw new ToolInputException($"找不到帳戶「{accountName}」。你的帳戶有：{Names(_accounts.Select(a => a.Name))}");
+        }
+
         var limit = Math.Clamp(Int(input, "limit") ?? 50, 1, 200);
         var filter = new RecordFilter
         {
@@ -209,6 +230,7 @@ public class ChatToolExecutor(
             MainCategoryIds = mainIds,
             SubCategoryIds = subIds,
             SubNoneOnly = subName == "none",
+            AccountIds = accountIds,
             OwnerId = me, // 只查自己（D10）
             Limit = limit,
         };
@@ -264,6 +286,30 @@ public class ChatToolExecutor(
         throw new ToolInputException($"「{type.ToLabel()}」找不到可用的子分類「{name}」，可用的有：{Names(all)}");
     }
 
+    /// <summary>
+    /// [新增] 帳戶名稱 → 本人帳戶（SA 子帳戶 2.4、D35）：NFKC＋去頭尾空白＋不分大小寫「完全相符」。
+    /// 不做部分相符自動帶入（不自己猜）；部分相符只放進錯誤訊息當建議。
+    /// 停用帳戶只有在修改且等於原帳戶時可用。錯誤訊息要求 Claude 反問，不可改用其他帳戶重試。
+    /// </summary>
+    public FundAccount ResolveAccount(string name, int? origAccountId)
+    {
+        var key = AccountService.MatchKey(name);
+        var active = _accounts.Where(a => a.IsActive).OrderBy(a => a.SortOrder).ThenBy(a => a.Id).ToList();
+        var available = $"你的帳戶有：{Names(active.Select(a => a.Name))}。請問要記到哪個帳戶？";
+        var hit = _accounts.FirstOrDefault(a => AccountService.MatchKey(a.Name) == key);
+        if (hit is null)
+        {
+            var similar = key.Length == 0
+                ? []
+                : active.Where(a => AccountService.MatchKey(a.Name).Contains(key) || key.Contains(AccountService.MatchKey(a.Name))).Select(a => $"「{a.Name}」").ToList();
+            var hint = similar.Count > 0 ? $"你是指{string.Join("或", similar)}嗎？" : "";
+            throw new ToolInputException($"找不到帳戶「{name}」。{available}{hint}");
+        }
+
+        if (!hit.IsActive && hit.Id != origAccountId) throw new ToolInputException($"帳戶「{hit.Name}」已停用。{available}");
+        return hit;
+    }
+
     private static string Names(IEnumerable<string> names)
     {
         var list = names.ToList();
@@ -281,6 +327,7 @@ public class ChatToolExecutor(
         type_label = r.Type == "income" ? "收入" : "支出",
         main_category = r.MainCategory.Name,
         sub_category = r.SubCategory?.Name,
+        account = r.Account.Name,
         note = r.Note,
     };
 
