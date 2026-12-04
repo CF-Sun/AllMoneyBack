@@ -1,6 +1,6 @@
 # AllMoneyBack GCP 練習版部署教學（Console 圖形介面版，從零開始）
 
-- 版本：v2.0（2026-12-02）；v1.0 為指令版（2026-12-01），v2.0 改成在 GCP Console 畫面上點擊操作
+- 版本：v2.1（2026-12-03）；v2.0（2026-12-02）改成在 GCP Console 畫面上點擊操作；v1.0 為指令版（2026-12-01）。v2.1 補充：Cloud SQL「免費試用執行個體」不支援自動備份與時間點復原，需先升級（第 5.1 節）
 - 對象：第一次使用 GCP 的 CfSun，照著一步一步做
 - 依據：[`docs/sa/AllMoneyBack-改版SA規格書.md`](../sa/AllMoneyBack-改版SA規格書.md) 第 3、7、9.4、14 節；[`docs/dev/README.md`](../dev/README.md)（環境變數）；CfSun 提供的「練習版」規格表
 - 區域：`asia-east1`（台灣彰化）；網域：`allmoneyback.howhan.com.tw`
@@ -10,7 +10,27 @@
 ### 本文的讀法
 
 - 操作都在 <https://console.cloud.google.com>（以下簡稱 Console）的畫面上點選、填寫。選單名稱以「**繁中名稱**（English）」並列；若你的 Console 語言是英文，就照括號內的英文找。Console 介面偶爾會調整字眼，找不到時請用最上方的**搜尋列**輸入服務名稱（例如「Cloud SQL」）直接跳過去。
-- 選單路徑寫成「**導覽選單 ☰ → 〔服務〕 → 〔頁面〕**」。導覽選單是左上角的三條橫線 ☰。
+- 選單路徑寫成「**☰ → 〔服務〕 → 〔頁面〕**」。**「☰ → 〔服務〕」這一段請一律改用頂端「搜尋列」找服務**：點最上方搜尋列，輸入服務名稱（下表），在結果的「產品」區點該服務，再照後面的頁面名稱操作。原因是新版 Console 的左側導覽（左上角 ☰）只置頂少數常用產品（帳單、IAM 與管理、Marketplace、API 和服務、Compute Engine、Kubernetes Engine、Cloud Storage、安全性…），**Cloud Run、Artifact Registry、Cloud SQL、Cloud Scheduler 等都不會直接列在上面**；要用 ☰ 的話得按最下方「**查看所有產品**」才找得到，而且 ☰ 裡的「IAM 與管理」子選單包含容易誤點的 Privileged Access Manager（見 7.3）。
+
+  | 要找的服務 | 搜尋列輸入 | 第幾節 |
+  |---|---|---|
+  | 帳單 | 帳單（Billing） | 1、2 |
+  | API 與服務 | API 和服務 | 3 |
+  | VPC 網路 | VPC 網路 | 4 |
+  | Cloud SQL | SQL 或 Cloud SQL | 5 |
+  | KMS 金鑰 | 金鑰管理（Key Management） | 6 |
+  | 儲存空間 | Cloud Storage | 6 |
+  | 服務帳戶、角色、授權 | IAM 與管理；或直接輸入「服務帳戶」「角色」「IAM」 | 7 |
+  | Secret Manager | Secret Manager | 8 |
+  | **映像庫** | **Artifact Registry** | **9** |
+  | Cloud Run | Cloud Run | 10 |
+  | 負載平衡 | 負載平衡（Load balancing） | 11 |
+  | Cloud Armor | Cloud Armor | 13 |
+  | Cloud Scheduler | Cloud Scheduler | 15 |
+  | Uptime check、記錄 | Monitoring、Logging | 16 |
+  | Cloud NAT | Cloud NAT | 18 |
+
+  搜尋結果可能同時出現「文件」「頁面」「產品」，請點有圖示的**產品／頁面**那一筆，不要點說明文件。
 - **只有兩件事無法用畫面完成，才會用到 Cloud Shell 指令**：
   1. 建置容器映像（第 9 節）
   2. 舊資料搬遷時核對檔案雜湊值（第 17.1 節）
@@ -65,7 +85,7 @@ flowchart LR
 |---|---|---|
 | 外部 ALB | 約 18～19 | 轉送規則前 5 條共用一個費率（每小時約 0.025）；本文用 4 條（IPv4/IPv6 × 443/80） |
 | Cloud Armor | 約 6 | 政策 5 + 規則 1，另每百萬請求約 0.75 |
-| Cloud SQL `db-f1-micro` | 約 10～13 | 執行個體 + 10 GB SSD + 7 份備份 + PITR 記錄 |
+| Cloud SQL `db-f1-micro` | 約 10～13 | 執行個體 + 10 GB SSD + 7 份備份 + PITR 記錄（**必須是一般付費執行個體**；「免費試用執行個體」沒有備份與 PITR，見 5.1） |
 | Cloud Run | 約 0～2 | 最少 0 個執行個體，個人使用量多半在免費額度內 |
 | Cloud CDN / Storage | 約 0～1 | 流量與備份檔都很小 |
 | Secret Manager | 約 0～0.4 | 6 個有效版本（每個帳單帳戶前 6 個免費） |
@@ -78,6 +98,8 @@ flowchart LR
 | （可選）Cloud NAT + 固定 IP | 另加約 5 | 第 18 節 |
 
 > 最大宗是 **ALB + Cloud Armor（約 25 美元，超過一半）**，這也是附圖說「無法再縮」的部分。不練習時的省錢方式見第 19 節。新帳戶的 **US$300 免費試用金（90 天）** 足以支付練習期間。
+
+> ⚠️ **Cloud SQL 的「免費試用執行個體」是另一回事**：它是 Cloud SQL 自己的 30 天試用方案（8 vCPU／64 GB、Enterprise Plus），試用期間不收費，但**沒有自動備份與時間點復原**，且規格遠大於本文的 `db-f1-micro`。要設定備份就必須**升級**成付費執行個體，升級後開始依用量計費（扣的是 US$300 試用金，用完才會刷卡），而且**機器大小會維持 8 vCPU／64 GB，不縮小的話月費會遠高於上表**。做法與取捨見 5.1。
 
 ### 0.4 預計所需時間
 
@@ -233,6 +255,20 @@ flowchart LR
 
 ### 5.1 建立執行個體（約 10～15 分鐘）
 
+> ⚠️ **先看這段：免費試用執行個體不能設定備份**
+>
+> 第一次建立 Cloud SQL 時，Console 可能會推薦「**免費試用執行個體（Free trial instance）**」。它的規格是固定的（Enterprise Plus、8 vCPU／64 GB、100 GB SSD），**試用期間「自動備份」與「時間點復原」都是「不適用」**（升級畫面會顯示：試用功能「不適用」，完整功能「自動備份最多 365 天、時間點復原最多 7 天」）。所以本節 3.「資料保護」的備份設定，在試用執行個體上**做不到**，必須先「升級」。
+>
+> 你有三種選擇：
+>
+> | 選擇 | 做法 | 備份 | 費用 |
+> |---|---|---|---|
+> | **A（建議）** | 不要選免費試用，照下面步驟建立**一般（付費）Sandbox 執行個體** | 建立時就能開自動備份與 PITR | 約 US$10～13／月，直接扣 US$300 試用金 |
+> | B | 已經建了試用執行個體 → 依 5.1.1「升級」，再縮小機型並開備份 | 升級後可開 | 升級後依 8 vCPU／64 GB 計費；**縮小機型前每天都在燒錢**，見 5.1.1 |
+> | C | 不升級，繼續用試用執行個體（最長 30 天），不做 Cloud SQL 自動備份 | 無（只能靠本系統每日匯出＋手動匯出，見 5.1.2） | 試用期間 Cloud SQL 免費 |
+>
+> 練習版建議選 **A**：規格與月費都和本文其他章節一致，也不必處理升級。選 A 時，在建立畫面若看到「免費試用」的推薦卡片，**不要選**，改走一般的「建立執行個體」流程。
+
 1. **☰ → SQL → 建立執行個體（Create instance）→ 選「PostgreSQL」**。
 2. 在「選擇版本」的設定頁（Console 版本不同，畫面可能是一頁或分成多段）依序填：
 
@@ -249,8 +285,8 @@ flowchart LR
 3. 展開「**顯示設定選項（Show configuration options）**」，逐項檢查：
    - **機器設定（Machine configuration）**：Sandbox 對應「共用核心、1 vCPU、0.6 GB」（即 `db-f1-micro`）。
    - **儲存空間（Storage）**：儲存空間類型 SSD；容量 **10 GB**；勾選「啟用自動增加儲存空間」。
-   - **連線（Connections）**：**取消勾選「公開 IP（Public IP）」**，勾選「**私人 IP（Private IP）**」；網路選 `amb-vpc`。若畫面提示「需要設定私人服務存取」，代表第 4.2 節沒成功，先回去補。「已授權網路」維持空白。
-   - **資料保護（Data protection）**：
+   - **連線（Connections）**（建立後可在左側「連線設定」檢視）：**取消勾選「公開 IP（Public IP）」**，勾選「**私人 IP（Private IP）**」；網路選 `amb-vpc`。若畫面提示「需要設定私人服務存取」，代表第 4.2 節沒成功，先回去補。「已授權網路」維持空白。
+   - **資料保護（Data protection）**（**僅一般付費執行個體才有這些選項**；若畫面這裡是灰色或標示「不適用」，代表你建的是免費試用執行個體，請看上方 5.1 的說明與 5.1.1）：
      - 自動備份：開啟；備份時段選在台北凌晨 3 點附近（若畫面用 UTC 顯示，選 **19:00～23:00**）；保留備份數量 **7**
      - 啟用時間點復原（Point-in-time recovery）：**勾選**；記錄保留天數 **7**
      - **啟用刪除保護（Enable deletion protection）：勾選**（防止誤刪）
@@ -258,6 +294,28 @@ flowchart LR
 4. 按「**建立執行個體**」，等狀態由轉圈變成綠色勾勾（約 10～15 分鐘）。
 
 > `db-f1-micro` 是共用核心、沒有 SLA，只適合練習或個人使用。最大連線數約 25，同時 2 個 Cloud Run 執行個體在個人使用量下足夠；若 log 出現 `too many clients`，改用 `db-g1-small`（SA 第 14 節原訂規格；附錄 A 有升級畫面操作）。
+
+#### 5.1.1 選擇 B：把免費試用執行個體升級（才能設定備份）
+
+1. **☰ → SQL**，點進試用執行個體名稱（例如 `amb-pg`）。
+2. 在「總覽（Overview）」頁最上方「**試用剩餘天數（Days left on trial）**」橫幅，按「**立即升級（Upgrade now）**」。
+3. 進入「升級 Cloud SQL 免費執行個體」頁，確認區域是 `asia-east1`，閱讀功能比較表後再按一次「**立即升級（Upgrade now）**」。升級**不中斷、不遺失資料**，執行個體 ID 與連線資訊不變。
+4. **從這一刻起開始計費**。Google 文件說明升級後可以更改機型與其他設定，**請立刻**做下一步，避免 8 vCPU／64 GB 的機型持續計費：
+   - **SQL → `amb-pg` →「編輯（Edit）」→「機器設定」**：把版本改為 **Enterprise**、機器等級改為 **Sandbox（`db-f1-micro`）**（若畫面不允許直接降版本，改選最小的專用核心機型，並在第 0.3 節預算中改用 Google 價格計算機重估）。
+   - 「儲存空間」：10 GB 以上即可（試用的 100 GB 不用留）；若畫面不允許縮小儲存空間（儲存空間通常只能增加、不能減少），就接受現有容量，並把費用重估後再決定要不要走選擇 A（重新建一個小的）。
+   - 「資料保護」：開啟自動備份（7 份）、勾選時間點復原（保留 7 天）、勾選刪除保護，按「儲存」。
+5. 到 **☰ → 帳單 → 報表（Reports）** 隔天確認 Cloud SQL 每日費用，與預算警示 `amb-monthly`（第 1.3 節）比較。
+
+> **對預算的影響**：試用期間 Cloud SQL 免費；升級後才開始計費。若順利縮到 `db-f1-micro`，月費約 US$10～13，與第 0.3 節相同；若沒縮機型，8 vCPU／64 GB 的月費會是練習版預算的數十倍，**請不要升級後放著不管**。升級後也無法回到免費試用（每個專案只有一次機會）。不確定縮得下去時，改選 A 最單純：刪除試用執行個體（記得先取消刪除保護；若有資料要保留，刪除時勾選「建立最終備份」）後，用一般流程重建。
+
+#### 5.1.2 選擇 C：不升級，沒有 Cloud SQL 自動備份時的做法
+
+- 試用執行個體最長 30 天，之後會停止服務，並保留 90 天寬限期才排程刪除；期間可隨時升級。
+- 練習資料不重要時可以不備份；但**只要輸入了真實帳務資料**，就請自己負責備份：
+  1. 本系統有「每日匯出」排程（第 15 節 `amb-backup`），會把資料匯出到 `<BUCKET>/backups/`。這是應用程式呼叫 Cloud SQL 匯出 API，**和自動備份是兩套機制**，不依賴自動備份功能；是否能在試用執行個體上執行，請在第 6、15 節做完後用「強制執行」實測，並檢查 `<BUCKET>/backups/` 有沒有檔案。
+  2. 也可手動匯出：**SQL → `amb-pg` →「匯出（Export）」**，格式選 SQL，資料庫選 `allmoneyback`，目的地選 `<BUCKET>` 內的 `manual/`，按「匯出」。
+- **缺少的保護**：沒有時間點復原（不能回到某一分鐘前），資料誤刪或損毀只能還原最近一次匯出檔。
+- 第 20 節檢查表中「自動備份 7 份、PITR 7 天」要打勾的條件改成「已確認每日匯出檔出現在 bucket」。
 
 ### 5.2 建立資料庫與帳號
 
@@ -271,13 +329,31 @@ flowchart LR
 
 > 若剪貼簿被覆蓋、來不及存，可在「使用者」頁面對 `amb_app` 按「⋮ → 變更密碼」重新產生一個。密碼從頭到尾只會在剪貼簿出現，不要貼進任何文件或聊天。
 
-### 5.3 記下私有 IP
+### 5.3 記下私有 IP 與服務帳戶
 
-1. 回到 `amb-pg` 的「**概覽（Overview）**」頁。
-2. 在「連線到這個執行個體（Connect to this instance）」區塊找到「**私人 IP 位址（Private IP address）**」，應為 `10.` 開頭，例如 `10.x.x.x`。**把它記在你的筆記**（第 10 節要填 `Db__Host`）。
-3. 同一頁往下找到「**服務帳戶（Service account）**」，是一組像 `p123456789-abcdef@gcp-sa-cloud-sql.iam.gserviceaccount.com` 的信箱，**一併記下**（第 6.2 節要授權它寫入備份 bucket）。
+> 新版 Cloud SQL 的左側選單是：總覽、對話、Cloud SQL Studio、設定、系統深入分析、查詢洞察、**連線設定**、使用者、資料庫、備份、複本、作業。「總覽」頁已**沒有**「連線到這個執行個體」區塊，私有 IP 改放在「連線設定」。
 
-**驗證**：概覽頁顯示：狀態「可執行（Runnable）」、機器類型 `db-f1-micro`／共用核心、**沒有「公開 IP 位址」**、只有「私人 IP 位址」。
+**記下私有 IP（第 10 節填 `Db__Host`）**
+
+1. 點進 `amb-pg`，左側選單選「**連線設定（Connectivity）**」，停在最前面的「**摘要**」分頁。
+2. 在「**網路**」區塊可看到：連線名稱（格式 `<專案 ID>:asia-east1:amb-pg`）、私人 IP 連線「已啟用」、私人服務連線（PSA）Enabled、關聯網路 `amb-vpc`、公開 IP 連線「**已停用**」、預設 TCP 埠 5432。
+3. 「**內部 IP 位址**」就是私有 IP，`10.` 開頭，例如 `10.121.128.3`（在「分配的 IP 範圍」下方）。按右側複製圖示，**記在你的筆記**。
+   - 不要抄「寫入端點（Write endpoint）」那串 `xxxx.global.sql-psa.goog.` 網址；本文 `Db__Host` 用的是內部 IP 位址。
+
+**記下 Cloud SQL 服務帳戶信箱（第 6.2 節授權寫入備份 bucket 用）**
+
+這組信箱是每個執行個體專屬的，格式像 `p123456789-abcdef@gcp-sa-cloud-sql.iam.gserviceaccount.com`。新版 Console 把它放在哪個頁面，我們**無法從官方文件確認**，建議依序嘗試：
+
+1. 先在「**總覽**」頁往下捲，找「服務帳戶（Service account）」欄位；找到就複製。
+2. 找不到時，用 Cloud Shell 查（Cloud Shell 開法見 2.3；`amb-pg` 是第 5.1 節的執行個體 ID）：
+
+```bash
+gcloud sql instances describe amb-pg --format="value(serviceAccountEmailAddress)"
+```
+
+輸出的那一行就是信箱，複製起來備用。這個指令只是讀取資訊，不會更動任何設定。
+
+**驗證**：「總覽」頁狀態為綠色勾勾、機器類型 `db-f1-micro`／共用核心；「連線設定 → 摘要」顯示私人 IP 連線「已啟用」、公開 IP 連線「**已停用**」，且看得到內部 IP 位址。再到 **SQL → `amb-pg` → 左側「備份」** 頁，確認可看到「自動備份已啟用」與「時間點復原已啟用」（試用執行個體這裡會是不適用）。
 
 ---
 
@@ -361,17 +437,23 @@ flowchart LR
 
 ### 7.3 把角色授權給 `amb-run`
 
-**☰ → IAM 與管理 → IAM → 授予存取權（Grant access）**：
+> ⚠️ **不要使用「Privileged Access Manager（PAM，特殊權限存取管理）」**。左側 IAM 與管理選單裡有一項「Privileged Access Manager」，它是「暫時性授權」功能（要填授權名稱、持續時間上限、要求者與核准者），**不是**本節要的永久角色授權。誤入該頁會看到「建立新的授權」表單，授權名稱欄只接受小寫英文、數字、連字號，貼上 `amb-run@…` 信箱會報錯；請直接關閉，改走下面的路徑。
+>
+> 正確位置是左側選單的 **「IAM」**（身分與存取權管理頁，不是 Privileged Access Manager），頁面上方的按鈕叫「**授予存取權（Grant access）**」。找不到時，從**搜尋列輸入「IAM」**，選結果裡 IAM 與管理的「IAM」。
 
-1. 新增主體：`amb-run@<專案 ID>.iam.gserviceaccount.com`
-2. 指派角色（按「新增其他角色」加第二個）：
-   - **Secret Manager 密鑰存取者（Secret Manager Secret Accessor）**
-   - **AMB Cloud SQL export**（自訂角色，在「自訂」分類底下）
-3. 按「儲存」。
+**☰ → IAM 與管理 → IAM → 授予存取權（Grant access）**（這是專案層級授權）：
+
+1. 在右側「授予存取權」面板的「**新增主體（New principals）**」欄貼上 `amb-run@<專案 ID>.iam.gserviceaccount.com`（要從下拉建議選取）。
+2. 「**指派角色（Assign roles）**」依序加兩個（按「新增其他角色」加第二個）：
+   - **Secret Manager 密鑰存取者（Secret Manager Secret Accessor）**（在「選取角色」的篩選框輸入名稱）
+   - **AMB Cloud SQL export**（7.2 建立的自訂角色，在篩選框輸入 `AMB`，或在「自訂」分類底下）
+3. **不要**按「新增 IAM 條件」，也不用填持續時間；直接按「儲存（Save）」。
+
+> 這兩個角色是授予在「專案」層級，範圍是整個專案；練習版只有 6 個機密與 1 個資料庫，這樣最簡單。若想更嚴格，也可改在資源上授權：Secret Manager 各密鑰 →「權限」分頁，或 SQL 執行個體，但步驟較多，練習版不需要。
 
 再到 **Cloud Storage → 值區 → `<BUCKET>` → 權限 → 授予存取權**：主體 `amb-run@<專案 ID>.iam.gserviceaccount.com`、角色「**Storage 物件管理員**」（列出與刪除舊備份、搬遷時讀取 `ledger.db`）。
 
-**驗證**：**IAM** 頁面，勾選「包含 Google 提供的角色授權」並搜尋 `amb-run`，該列顯示「Secret Manager 密鑰存取者」與「AMB Cloud SQL export」兩個角色。
+**驗證**：**IAM** 頁面（不是 PAM），勾選「包含 Google 提供的角色授權」並搜尋 `amb-run`，該列顯示「Secret Manager 密鑰存取者」與「AMB Cloud SQL export」兩個角色。
 
 > 與 SA 14.3 的差異：練習版先不建 `amb-deployer`（GitHub Actions 自動部署），用 Console 與 Cloud Shell 手動部署。熟悉後再依 SA 14.11 補做。
 
@@ -410,7 +492,7 @@ Secret Manager → 點進該密鑰 →「**新增版本（New version）**」→
 
 ### 9.1 建立映像庫（畫面操作）
 
-1. **☰ → Artifact Registry → 建立存放區（Create repository）**。
+1. 點頂端**搜尋列**，輸入「**Artifact Registry**」，在結果的「產品」區點 **Artifact Registry**（它不在左側 ☰ 的置頂清單，也不在 IAM 與管理底下；用 ☰ 要按「查看所有產品」再找）→ 頁面上方按「**建立存放區（Create repository）**」。若第一次進入出現「啟用 API」，按「啟用」並等約 1 分鐘（第 3 節已啟用則不會出現）。
 2. 名稱 `amb`；格式 **Docker**；模式「標準（Standard）」；位置類型「區域」→ `asia-east1`；加密維持「Google 代管的加密金鑰」；按「建立」。
 3. **只保留最近的版本（省錢）**：建立畫面的「清理政策（Cleanup policies）」選「**設定政策（Set policies）**」→ 新增兩條：
    - 名稱 `keep-5`：政策類型「**保留（Keep）**」→ 保留最近版本 **5**
@@ -472,8 +554,10 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ### 10.1 第一次部署（先開放直連，方便驗證）
 
-1. **☰ → Cloud Run → 建立服務（Create service）**。
-2. 選「**從現有容器映像檔部署一個修訂版本（Deploy one revision from an existing container image）**」，按「選取」→ 分頁「Artifact Registry」→ 展開 `amb` → `web` → 選第 9.2 節建好的標籤 → 「選取」。
+> ⚠️ **網站要建「服務（Service）」，不要建「工作（Job）」**。新版 Cloud Run 左側選單有：總覽、**服務**、**工作**、worker 集區、網域對應。「工作」的建立頁（標題「建立工作」，有「工作數量」「延後執行作業」欄位）是跑完就結束的批次作業，**不會產生網址、也不能對外提供網站**；本文只有第 17 節的資料搬遷（`amb-migrator`）才建 Job，**第 10 節要的是「服務」**。工作名稱／服務名稱與區域建立後都無法修改，建錯只能刪掉重建。
+
+1. 點頂端**搜尋列**輸入「**Cloud Run**」，點結果進入。左側選「**服務**」→ 上方按「**部署容器（Deploy container）**」→ 選「**服務（Service）**」（頁面標題應為「建立服務」，沒有「工作數量」欄位）。若左側找不到「服務」，也可直接按總覽頁的「部署容器」再選「服務」。
+2. 選「**從現有容器映像檔部署一個修訂版本（Deploy one revision from an existing container image）**」，「容器映像檔網址」按「選取」→ 分頁「Artifact Registry」→ 展開 `amb` → `web` → 選第 9.2 節建好的標籤 → 「選取」。映像檔網址會變成 `asia-east1-docker.pkg.dev/<專案 ID>/amb/web:<標籤>` 或帶 `@sha256:…` 的形式，兩種都可以（選 `web` 底下的映像，不是 `migrator`）。
 3. 基本設定：
 
 | 欄位 | 填什麼 |
@@ -485,7 +569,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | 服務調度規模（Service scaling） | 最少執行個體 **0**；最多執行個體 **2** |
 | 輸入控制（Ingress） | **全部（All）**（驗證完畢後 12.3 再鎖） |
 
-4. 展開「**容器、磁碟區、網路、安全性（Containers, Volumes, Networking, Security）**」，在「**容器**」分頁：
+4. 展開「**容器、網路、安全性**」（英文 Containers, Networking, Security；舊版名稱含「磁碟區」），在「**容器**」分頁：
    - 容器通訊埠 `8080`（預設，維持）
    - 記憶體 **512 MiB**；CPU **1**
    - 要求逾時 **600** 秒；每個執行個體並行要求數維持預設 80
@@ -496,7 +580,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | `App__BaseUrl` | `https://allmoneyback.howhan.com.tw` |
 | `App__TimeZone` | `Asia/Taipei` |
 | `Db__Instance` | `<專案 ID>:asia-east1:amb-pg` |
-| `Db__Host` | 5.3 節記下的**私人 IP**（`10.x.x.x`） |
+| `Db__Host` | 5.3 節記下的**內部 IP 位址**（`10.x.x.x`，位於「連線設定 → 摘要」） |
 | `Db__Name` | `allmoneyback` |
 | `Db__User` | `amb_app` |
 | `Backup__Bucket` | `<BUCKET>`（即 `<專案 ID>-backups`） |
@@ -518,11 +602,15 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
    > 若首次參照密鑰時畫面提示「需要授予存取權」，按「授予」即可（`amb-run` 已在 7.3 授權，通常不會出現）。
 7. 切到「**安全性（Security）**」分頁：**服務帳戶**選 `amb-run@<專案 ID>.iam.gserviceaccount.com`。
-8. 切到「**網路（Networking）**」分頁（有些版本在「連線」）：
-   - 勾選「**將流量傳送到 VPC（Connect to a VPC for outbound traffic）**」→ 選「**直接將流量傳送到 VPC（Send traffic directly to a VPC）**」
-   - 網路 `amb-vpc`；子網路 `amb-subnet`
-   - 流量路由：選「**只將要求傳送到私人 IP 範圍的 VPC（Route only requests to private IPs to the VPC）**」
+8. 切到「**網路連線（Networking）**」分頁（新版畫面的分頁名稱是「容器」「網路連線」「安全性」三個）。這頁預設只有四個勾選項：使用 HTTP/2 端對端、工作階段相依性、**連線至虛擬私有雲，以傳出流量**、加入服務網格。**其他三個都不要勾**，只處理第三個：
+   1. 勾選「**連線至虛擬私有雲，以傳出流量（Connect to a VPC for outbound traffic）**」，下方會展開選項。
+   2. 選「**直接將流量傳送到虛擬私有雲（Send traffic directly to a VPC）**」（即 Direct VPC egress）。**不要選**「使用無伺服器 VPC 存取連接器」，那是另一種舊做法，本文沒有建連接器。
+   3. 「**網路（Network）**」選 `amb-vpc`；「**子網路（Subnet）**」選 `amb-subnet`（本文子網路 `10.10.0.0/24`，符合 Direct VPC egress 要求的 /26 以上）。「網路標記（Network tags）」留空。
+   4. 「**流量路由（Traffic routing）**」選「**只將要求傳送到私人 IP 範圍的 VPC（Route only requests to private IPs to the VPC）**」，**不要選**「將所有流量傳送到 VPC」。
+   > 上面展開後的選項名稱依官方文件（Direct VPC egress 的 Console 步驟）整理，繁中字眼可能略有差異，**以欄位意思為準**：要選的是「直接」進 VPC、網路 `amb-vpc`、子網路 `amb-subnet`、只有私有 IP 走 VPC。若展開後看不到「直接」選項，先確認第 3 節已啟用 Compute Engine API 與 Cloud Run Admin API，且區域是 `asia-east1`。
 9. 檢查一次後按「**建立**」，等服務出現綠色勾勾（約 1～2 分鐘）。
+
+> **畫面核對說明**：本節各欄位的中英文名稱是依 Cloud Run 一般「建立服務」表單撰寫，新版畫面可能微調字眼或把設定移到不同分頁（例如「連線」與「網路」、「變數與密鑰」與「容器」的位置）。找不到時請看「**容器、連線、安全性**」區塊下的各分頁（容器、變數與密鑰、連線、安全性）逐一展開，並以欄位意思為準；仍有出入請貼截圖回報，我們再修正。
 
 重點說明：
 
@@ -533,8 +621,20 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 **驗證**：
 
 1. 服務頁面上方會顯示服務網址（`https://allmoneyback-xxxxx-de.a.run.app`），**複製並記下**（12.3 節用來確認直連被擋）。
-2. 在瀏覽器網址列貼上該網址後面加 `/healthz`，應顯示 `{"status":"ok"}`。
-3. 若顯示 503 或逾時：服務頁面 →「**記錄（Logs）**」分頁看錯誤訊息，並見附錄 A「連不到資料庫」。
+2. 在瀏覽器網址列貼上該網址後面加 `/auth/login`（**不要用 `/healthz`**，見下方說明），應看到網站的登入頁面（若 LINE 尚未設定，會顯示「尚未設定」之類的文字，也算成功）。直接開網址根目錄 `/` 則會被導向登入頁。
+3. **確認資料庫也連得上**：服務頁面 →「**記錄（Logs）**」分頁，看到啟動訊息、沒有 `password authentication failed`／`Connection refused` 等錯誤，就代表啟動時的資料庫遷移成功（程式啟動會自動連資料庫套用遷移）。
+4. 若顯示 503 或逾時：同樣看「記錄」分頁的錯誤訊息，並見附錄 A「連不到資料庫」。
+
+> ⚠️ **為什麼不用 `/healthz`**：程式雖然有 `/healthz` 健康檢查端點，但 Cloud Run 的前端（Google Frontend）對 `/healthz` 這類以 `z` 結尾的路徑有保留行為，請求**可能根本到不了容器**，直接回一個 Google 標誌的 404 頁（「The requested URL /healthz was not found on this server. That's all we know.」）。這**不代表**容器壞掉。本文所有驗證、uptime check、壓測一律改用 `/auth/login`。程式端是否要加一個不被保留的健康檢查路徑（例如 `/health`），已回報給專案負責人另案處理。
+
+**怎麼分辨「Google 的 404」和「你的容器真的沒起來」**：
+
+| 看到的畫面 | 代表 | 怎麼確認 |
+|---|---|---|
+| Google 標誌＋機器人插圖的 404（上面那種） | 請求被 Google 前端擋下，沒進容器（保留路徑，或第 12.3 節鎖直連後的正常現象） | 改開 `/auth/login`；到「記錄」分頁看，**沒有**這次請求的紀錄 |
+| 網站自己的頁面（登入頁、`/pending` 等） | 容器正常 | — |
+| `503 Service Unavailable`／"The request failed because either the HTTP response was malformed or connection to the instance had an error" | 容器沒起來或沒在 8080 回應 | **Cloud Run → `allmoneyback` →「記錄」分頁**，找 ERROR 等級，看是資料庫連線、密鑰權限或 `Db__Host` 錯誤 |
+| 服務清單狀態是紅色驚嘆號、「修訂版本」分頁最新一筆失敗 | 部署當下容器就啟動失敗 | 點該修訂版本 →「記錄」，常見原因：環境變數名稱少打、密鑰沒授權（7.3） |
 
 ### 10.2 之後更新版本
 
@@ -547,7 +647,58 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ## 11. 外部 ALB + 代管憑證 + IPv4/IPv6 + CDN
 
-整個負載平衡器在同一個精靈裡建立。**☰ → 網路服務（Network services）→ 負載平衡（Load balancing）→ 建立負載平衡器（Create load balancer）**。
+### 11.0 方案選擇：負載平衡器 vs 較省錢方案（先看這段再決定要不要做 11～13）
+
+**問：用自己的網域一定要用負載平衡器加 Cloud Armor 嗎？ 答：不一定。** 自訂網域有三種做法，官方文件的建議是負載平衡器，但費用最高：
+
+| 方案 | 月費（概估） | 官方狀態 | 能不能用在本練習版 |
+|---|---|---|---|
+| **A. 外部 ALB（本文第 11～13 節）** | 約 US$24～25（ALB 約 18～19 ＋ Cloud Armor 約 6） | 官方列為「**建議**」做法 | 可以；唯一能用 Cloud Armor、CDN、IPv6、鎖直連的方案 |
+| **B. Cloud Run 網域對應（Domain mappings）** | 文件未列額外費用（Cloud Run 本身用量照算） | **預覽版（Preview）**；文件說「不建議用於正式環境」 | 可以；asia-east1 在文件的支援清單內（依官方文件摘要，請以畫面為準） |
+| C. Firebase Hosting 轉送到 Cloud Run | 低（文件稱「價格低」） | 文件列為選項 | 需另外裝 Firebase CLI、寫 `firebase.json`，且須 Firebase 專案；**本教學不提供步驟**（未驗證） |
+| D. 不用自己的網域，只用 `*.run.app` | 0 | 正式 | 可以；LINE Callback URL 與所有網址都用 run.app 那個 |
+
+**方案 B 的限制**（官方文件）：預覽版、可能「支援有限」；**不能用自己的憑證、也不能用萬用字元憑證**；TLS 1.0/1.1 無法關閉（需要只用 TLS 1.2 要改用 ALB 或 Firebase）；只能把網域對應到根路徑 `/`；官方文件**沒有提到延遲數字**，我們也沒有實測。
+
+**對教學其他部分的影響**：
+
+| 項目 | A. ALB | B. 網域對應 | D. 只用 run.app |
+|---|---|---|---|
+| 第 11、12.1、12.2、13 節（ALB、DNS A/AAAA、憑證、Cloud Armor） | 照做 | **整段略過**，改做下面 11.0.1 | 略過 |
+| 12.3 鎖直連 | 可鎖（輸入控制「內部與 Cloud Load Balancing」） | **不要鎖**：保持輸入控制「**全部**」。網域對應不經過負載平衡器，官方文件未說明與「內部與 Cloud Load Balancing」是否相容，鎖了很可能連網域也打不開（未驗證）。run.app 網址仍可直連，由程式自己驗證 LINE 登入與排程 OIDC | 不鎖 |
+| Cloud Armor 限流 | 有 | **沒有**（官方文件只把 Cloud Armor 放在 ALB 方案）；濫用防護只剩 Cloud Run 最多 2 個執行個體的上限（也是花費上限） | 沒有 |
+| Cloud Scheduler 網址、目標對象 | 網域 | 網域（目標對象要與 `Jobs__Audience` 相同；兩者都用網域即可） | 用 run.app，`Jobs__Audience` 也改 run.app |
+| LINE Callback URL | 網域 | 網域（第 14 節）；run.app 那行可保留或刪 | 只登記 run.app 那行 |
+| uptime check | 網域 | 網域，路徑 `/auth/login` | run.app 主機名稱 |
+| 月費（0.3 節合計） | 約 37～45 | 約 **12～20**（扣掉 ALB＋Cloud Armor 約 25） | 同 B |
+
+**我的建議**：這個練習版是**個人使用、資料量小**，我建議**先用 B（網域對應）**，省約 US$25／月（約 NT$800），而且 DNS 設定只有一筆；若預覽版出問題或日後要加防護，再改回 A（第 11～13 節都已寫好，且 B 與 A 可以隨時切換）。若你連自己的網域都不需要，D 最省。如果這是長期正式使用、要擋惡意流量，才選 A。**注意 B 是預覽版**，行為與限制可能改變。
+
+#### 11.0.1 方案 B 的畫面步驟（Cloud Run 網域對應）
+
+> 以下依官方文件整理，Console 實際字眼可能不同，**以欄位意思為準**；做不下去時請貼截圖。前提：你擁有 `howhan.com.tw`，且能進 DNS 管理頁面新增記錄。
+
+1. 搜尋列輸入「**Cloud Run**」進入，左側選「**網域對應（Domain mappings）**」→「**新增對應（Add mapping）**」。
+2. 「服務」選 `allmoneyback`；對應類型選「**Cloud Run 網域對應（Cloud Run Domain Mappings）**」（不是負載平衡器）；若畫面跳出區域不支援的提示，代表該區域不可用，請改走方案 A 或 D。
+3. 網域：選「**驗證新網域（Verify a new domain）**」→ 輸入 `howhan.com.tw`（驗證的是**根網域**，不是 `allmoneyback.howhan.com.tw`）→ 依畫面指示完成 Google 網站所有權驗證（通常是到 DNS 管理頁面新增一筆畫面給你的 **TXT 記錄**，等數分鐘後按「驗證」）。若你的 Google 帳號先前已驗證過該網域，可跳過。
+4. 驗證完成後，網域下拉選「`allmoneyback.howhan.com.tw`」（子網域）→「**繼續**」。
+5. 畫面會顯示要新增的 **DNS 記錄**（子網域通常是一筆 **CNAME**，值畫面會給；若畫面給的是 A／AAAA，就兩種都新增）。到你的 DNS 管理頁面，在主機名稱 `allmoneyback` 新增該記錄，TTL 300；若原本已有同名 A、AAAA 或 CNAME，要先刪除。用 <https://toolbox.googleapps.com/apps/dig/> 驗證。
+   - **刪除記錄只限「同名衝突」**：要刪的只有主機名稱剛好也是 `allmoneyback` 的 A、AAAA、CNAME（且不是你剛新增的那筆）。**其他名稱的記錄一律不要動**，例如 `howhan.com.tw` 與 `www` 的 CNAME、別的子網域（如 `howsalon`）的 A，以及根網域上的 **TXT 驗證記錄**（`google-site-verification=…`）；TXT 要保留，Google 會定期檢查網域所有權，刪了之後網域對應可能失效。
+   - **Cloudflare 使用者**（DNS 由 Cloudflare 代管，記錄的雲朵圖示是橘色「通過 Proxy 處理」）：
+     1. 發憑證期間，`allmoneyback` 那筆 CNAME（內容 `ghs.googlehosted.com`）要把 Proxy 狀態改為「**僅 DNS（DNS only，灰色雲）**」：點該列「編輯」→ 按橘色雲變灰色 → 儲存。橘色雲會讓 Google 驗證與簽發憑證時看到的是 Cloudflare 而不是 Google，常導致憑證一直卡在佈建中。
+     2. 等 Cloud Run 網域對應顯示憑證已佈建（綠色勾勾）、網站用網域能開之後，建議**維持灰雲**，這樣最單純。
+     3. 若之後一定要開橘色雲（用 Cloudflare 的防護或快取）：Cloudflare 的「SSL/TLS → 概觀」加密模式必須選「**完整（嚴格）（Full (strict)）**」，**不要選「彈性（Flexible）」**，否則 Cloudflare 以 HTTP 連回 Google，Cloud Run 會一直重新導向 HTTPS，瀏覽器出現「重新導向次數過多」。開 Proxy 後 LINE 登入與排程是否正常、憑證續期是否受影響，我們沒有實測，請開了之後重新做一次 LINE 登入與「強制執行」排程驗證。
+6. 回 Cloud Run 網域對應頁，按「完成（Done）」。憑證由 Google 自動簽發，官方文件說**通常約 15 分鐘，最久可到 24 小時**；狀態變成綠色勾勾（憑證已佈建）即完成。
+7. 瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，應看到登入頁且有鎖頭。
+8. 接著做第 12.4 節的同步項目（**跳過 12.3 鎖直連**）：LINE Callback URL 加入網域那行、Cloud Run 的 `App__BaseUrl`／`Jobs__Audience` 確認是網域、Cloud Scheduler 目標網址與對象是網域。
+9. 預算：第 0.3 節合計扣掉 ALB 與 Cloud Armor，約 US$12～20；第 13 節 Cloud Armor、第 20 節檢查表中 ALB／Cloud Armor／鎖直連相關項目略過。
+
+**不確定、需你實際操作確認的事**：Console 的網域對應頁字眼與步驟、asia-east1 是否真的可新增對應、憑證實際等待時間、方案 B 預覽版的實際穩定度與延遲（官方文件沒有給數字）。
+
+
+整個負載平衡器在同一個精靈裡建立。頂端**搜尋列輸入「負載平衡」（Load balancing）**，點結果「負載平衡」（屬網路服務）→ 上方「**建立負載平衡器（Create load balancer）**」。
+
+> **自訂網域的前提**：你必須已經擁有 `howhan.com.tw`（或要使用的網域），並且能進入它的 **DNS 管理頁面**新增 A、AAAA 記錄（網域註冊商或 DNS 代管服務，如 GoDaddy、Cloudflare、PChome、中華電信 HiNet 等）。本節建好負載平衡器後會得到兩個固定 IP，第 12 節再到 DNS 管理頁面指過去。**只用 `*.run.app` 網址不需要做第 11～13 節**，但 LINE Callback URL 與網站網址都要用 run.app 那一個，且沒有 Cloud Armor／IPv6／CDN。
 
 ### 11.1 選類型
 
@@ -624,7 +775,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ### 11.5 記下兩個 IP
 
-**☰ → VPC 網路 → IP 位址（IP addresses）**（或在負載平衡器詳細資料頁的「前端」區看到），找到 `amb-ipv4`、`amb-ipv6` 兩列，**把兩個位址記下**，下一節設定 DNS 要用。
+搜尋列輸入「**IP 位址**」（**VPC 網路 → IP 位址**）（或在負載平衡器詳細資料頁的「前端」區看到），找到 `amb-ipv4`、`amb-ipv6` 兩列，**把兩個位址記下**，下一節設定 DNS 要用。
 
 **驗證**：
 
@@ -651,12 +802,12 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ### 12.2 等代管憑證變成 ACTIVE（15 分鐘～數小時）
 
-1. **☰ → 網路服務 → 負載平衡 → 點 `amb-lb`**，在「前端」區看憑證欄；或 **負載平衡 → 上方「憑證」分頁** → 點 `amb-cert`。
+1. 搜尋列輸入「**負載平衡**」→ 點 `amb-lb`，在「前端」區看憑證欄；或 **負載平衡 → 上方「憑證」分頁** → 點 `amb-cert`。
 2. 「狀態」從 `PROVISIONING` 變 `ACTIVE`，且網域 `allmoneyback.howhan.com.tw` 的狀態也是 `ACTIVE` 即完成。
 
 **驗證**：
 
-- 瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz`，應看到 `{"status":"ok"}` 且網址列有鎖頭。
+- 瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，應看到登入頁且網址列有鎖頭。
 - 瀏覽器開 `http://allmoneyback.howhan.com.tw/`（不是 https），應自動跳到 `https://…`（301 轉址）。
 
 ### 12.3 鎖住 Cloud Run 直連（只允許經過 ALB）
@@ -664,7 +815,28 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 1. **Cloud Run → `allmoneyback` →「網路（Networking）」分頁**（舊版為「編輯並部署新修訂版本」→「網路」）。
 2. 「輸入控制（Ingress control）」選「**內部與 Cloud Load Balancing（Internal and Cloud Load Balancing）**」，按「儲存」。
 
-**驗證**：用瀏覽器開 10.1 節記下的 `https://allmoneyback-xxxxx-de.a.run.app/healthz`，**應顯示 404（直連被擋）**；而 `https://allmoneyback.howhan.com.tw/healthz` 仍正常顯示 ok。這樣 Cloud Armor 才無法被繞過。
+**驗證**：用瀏覽器開 10.1 節記下的 `https://allmoneyback-xxxxx-de.a.run.app/auth/login`，**應顯示 Google 標誌的 404（直連被擋；鎖之前這個網址會顯示登入頁）**；而 `https://allmoneyback.howhan.com.tw/auth/login` 仍正常顯示登入頁。這樣 Cloud Armor 才無法被繞過。
+
+### 12.4 網域生效後，必須同步更新的地方
+
+| 地方 | 做什麼 | 位置 |
+|---|---|---|
+| **LINE Login Callback URL** | 確認已有 `https://allmoneyback.howhan.com.tw/auth/line/callback`（第 14 節表格）；網域登入測試成功、12.3 鎖直連後，可把 `*.run.app/auth/line/callback` 那一行刪掉 | LINE Developers → LINE Login Channel → 「LINE Login」分頁 → Callback URL |
+| **Cloud Run 環境變數** | `App__BaseUrl`、`Jobs__Audience` 應該是 `https://allmoneyback.howhan.com.tw`（10.1 第 5 步已這樣設）。若當時填的是 run.app，改成網域後按「部署」 | 搜尋列「Cloud Run」→ `allmoneyback` →「編輯並部署新修訂版本」→「容器」→「變數與密鑰」 |
+| **Cloud Scheduler 4 個排程** | 目標網址須是 `https://allmoneyback.howhan.com.tw/internal/jobs/...`，「目標對象（Audience）」是 `https://allmoneyback.howhan.com.tw`（第 15 節）；若曾填 run.app 網址要改，否則 12.3 鎖直連後排程會 404 | 搜尋列「Cloud Scheduler」→ 每個工作「編輯」 |
+| **12.3 鎖直連** | 網域用 `https://allmoneyback.howhan.com.tw/auth/login` 能登入並開啟頁面後再鎖（鎖了以後 `*.run.app` 不能再用） | 12.3 |
+| **LINE Bot Webhook** | 切換當天才改（第 14、17 節） | LINE Developers → Messaging API |
+
+> **用網域登入時**，LINE 送出的 `redirect_uri` 是 `https://allmoneyback.howhan.com.tw/auth/line/callback`；沒登記就會再看到 400 Invalid redirect_uri，處理見第 14 節。
+
+### 12.5 現在就做：從「只用 run.app」切換到自訂網域的順序
+
+1. 11.1～11.5：建負載平衡器（含 `amb-cert`、兩個 IP、`amb-backend`、NEG）。約 10～15 分鐘。
+2. 12.1：到 DNS 管理頁面新增 A、AAAA 兩筆記錄，用 Google Admin Toolbox 驗證。
+3. 12.2：等憑證 ACTIVE（通常 15 分鐘～數小時；DNS 沒設對會卡 `FAILED_NOT_VISIBLE`）。
+4. 第 14 節：LINE Callback URL 確認有網域那一行。
+5. 用網域登入測試成功 → 12.3 鎖直連 → 12.4 其餘項目。
+6. （選用，省錢）練習結束或不需要 Cloud Armor／CDN 時，見第 19 節停掉轉送規則，此時網域不會服務，要重新用 run.app 網址並解除 12.3 的鎖。
 
 ---
 
@@ -692,11 +864,11 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 **驗證**：
 
 - Cloud Armor 政策清單 `amb-armor` 的「目標」欄顯示 `amb-backend`；點進去「規則」分頁有兩條（1000 節流、2147483647 允許）。
-- **壓測（畫面版）**：瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz`，按住 **F5**（或 Ctrl+R 反覆）約 1 分鐘，應在中途開始看到 **429** 錯誤頁面；停手等 1 分鐘就恢復。
+- **壓測（畫面版）**：瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login`，按住 **F5**（或 Ctrl+R 反覆）約 1 分鐘，應在中途開始看到 **429** 錯誤頁面；停手等 1 分鐘就恢復。
 - **壓測（選用，Cloud Shell）**：貼上下列指令，應看到大部分 200、最後幾個 429：
 
   ```bash
-  for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://allmoneyback.howhan.com.tw/healthz; done | sort | uniq -c
+  for i in $(seq 1 130); do curl -s -o /dev/null -w '%{http_code}\n' https://allmoneyback.howhan.com.tw/auth/login; done | sort | uniq -c
   ```
 
 ---
@@ -707,10 +879,19 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 | Channel | 欄位 | 值 | 何時改 |
 |---|---|---|---|
-| LINE Login（與 Bot 同 Provider） | Callback URL | `https://allmoneyback.howhan.com.tw/auth/line/callback` | 現在 |
+| LINE Login（與 Bot 同 Provider） | Callback URL | `https://allmoneyback.howhan.com.tw/auth/line/callback`；**若要在網域生效前就用 Cloud Run 直連網址測試登入，再多加一行** `https://<10.1 記下的 Cloud Run 網址>/auth/line/callback`（例如 `https://allmoneyback-385892630353.asia-east1.run.app/auth/line/callback`） | 現在 |
 | LINE Login | Linked LINE Official Account | 現有 Bot | 現在 |
 | LINE Login | 發布狀態 | **Published**（Developing 狀態只有開發者本人能登入） | 正式開放前 |
 | Messaging API（現有 Bot） | Webhook URL | `https://allmoneyback.howhan.com.tw/webhooks/line` | **切換當天**（第 17 節步驟 6） |
+
+**Callback URL 登記的位置與規則**（沒登記或不一致，LINE 會顯示「400 Bad Request：Invalid redirect_uri value. Check if it is registered in a LINE developers site」）：
+
+1. 開 <https://developers.line.biz/console/> → 選你的 Provider → 選 **LINE Login 的 Channel**（不是 Messaging API 那個）。
+2. 上方分頁選「**LINE Login**」（不是「Basic settings」）→ 找到「**Callback URL**」欄位 → 按「Edit」。
+3. 每個網址一行（可多行），貼上要用的網址後按「Update」。
+4. **登記的網址必須和程式送出的 `redirect_uri` 逐字相同**：`https` 開頭、主機名稱完全一致（網站是用哪個網址開的，就登記那個網址）、路徑固定是 `/auth/line/callback`、**結尾不加斜線**、不含查詢字串。程式送出的 `redirect_uri` 取自你**瀏覽器實際開啟的網址**，不是 `App__BaseUrl`；所以用 `*.run.app` 直連網址登入就要登記 `*.run.app` 那一行，用 `allmoneyback.howhan.com.tw` 登入就要登記網域那一行。
+5. 要確認程式實際送出什麼：登入失敗頁的網址列有 `redirect_uri=`（已 URL 編碼，`%3A%2F%2F` 就是 `://`），把它解碼後整串複製貼到 Callback URL 最準確。
+6. 第 12.3 節鎖住直連後，`*.run.app` 那一行就不會再被用到，可以刪掉。
 
 > 練習期間若舊系統還在服務，**不要先改 Bot 的 Webhook URL**，否則舊系統會收不到 LINE 訊息。
 
@@ -775,10 +956,10 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | 通訊協定 | **HTTPS** |
 | 資源類型 | **網址（URL）** |
 | 主機名稱 | `allmoneyback.howhan.com.tw` |
-| 路徑 | `/healthz` |
+| 路徑 | `/auth/login` |
 | 檢查頻率 | **15 分鐘** |
 | 區域 | 勾選 **3 個**：亞太地區（Asia Pacific）、美國俄勒岡（USA-Oregon）、歐洲（Europe） |
-| 標題 | `amb-healthz` |
+| 標題 | `amb-healthz`（名稱沿用，實際檢查 `/auth/login`） |
 
 3. 按「**下一步**」→「回應驗證」維持預設（回應碼 2xx）→ 按「下一步」。
 4. 「**快訊與通知（Alert & notification）**」：開啟「**建立快訊（Create an alert）**」；通知管道按「**管理通知管道（Manage notification channels）**」→「新增」→ **Email** → 填你的信箱與顯示名稱 → 儲存 → 回到精靈重新整理並勾選這個 Email。
@@ -822,7 +1003,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 前置條件：**主管理員已在新網站用 LINE 登入過**（第 14 節驗證），且新資料庫還沒有帳目。
 
-1. **Cloud Run → 工作（Jobs）分頁 → 部署容器（Deploy container）**。
+1. 搜尋列輸入「Cloud Run」→ 左側選「**工作**」→ 上方按「**部署容器（Deploy container）**」→ 選「**工作（Job）**」（這一步才是建 Job；第 10 節請建「服務」）。
 2. 「容器映像檔 URL」按「選取」→ Artifact Registry → `amb` → `migrator` → 第 9.2 節的標籤。
 3. 填寫：
 
@@ -918,7 +1099,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 2. **網路服務 → 負載平衡 → `amb-lb` →「編輯（Edit）」→「前端設定」**，依 11.2 節重新新增前端：HTTPS 443 的 IPv4（選已保留的 `amb-ipv4`）、IPv6（選 `amb-ipv6`），憑證選 `amb-cert`，並勾選「啟用 HTTP 至 HTTPS 重新導向」，按「更新」。
 3. **Cloud Scheduler**：4 個工作各按「⋮ → 繼續（Resume）」。
 
-**驗證**：瀏覽器開 `https://allmoneyback.howhan.com.tw/healthz` 回 ok；轉送規則清單又有 4 條。
+**驗證**：瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login` 顯示登入頁；轉送規則清單又有 4 條。
 
 ### 19.3 練習結束，全部刪除
 
@@ -936,9 +1117,9 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 **基礎建設**
 
 - [ ] 帳單預算警示 `amb-monthly` 已建立（第 1.3 節）
-- [ ] Cloud SQL：`db-f1-micro`、Enterprise、單一可用區、**無公開 IP**、自動備份 7 份、PITR 7 天、刪除保護開啟
+- [ ] Cloud SQL：**不是**免費試用執行個體（或已升級並縮到 `db-f1-micro`）、Enterprise、單一可用區、**無公開 IP**、自動備份 7 份、PITR 7 天、刪除保護開啟（若選 5.1.2 不升級：改確認每日匯出檔已出現在 bucket）
 - [ ] Cloud Run：1 vCPU／512 MiB、最少 0／最多 2、Direct VPC egress、輸入控制為「內部與 Cloud Load Balancing」
-- [ ] 直連 Cloud Run 網址顯示 404；`https://allmoneyback.howhan.com.tw/healthz` 顯示 ok
+- [ ] 直連 Cloud Run 網址（`…run.app/auth/login`）顯示 Google 404；`https://allmoneyback.howhan.com.tw/auth/login` 顯示登入頁
 - [ ] 代管憑證 `amb-cert` 為 ACTIVE；`http://` 會 301 轉到 `https://`
 - [ ] DNS A、AAAA 都指向 ALB（Google Admin Toolbox dig 驗證）
 - [ ] Cloud Armor `amb-armor` 已掛在 `amb-backend`，壓測出現 429
@@ -968,22 +1149,28 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 | 症狀 | 可能原因 | 處理（畫面操作） |
 |---|---|---|
-| `/healthz` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
+| 開 `…run.app/healthz` 出現 Google 標誌的 404（The requested URL /healthz was not found on this server） | Cloud Run 前端保留 `/healthz` 路徑，請求沒進容器，並非容器壞掉 | 改開 `/auth/login`；判斷方式見 10.1 的對照表 |
+| `/auth/login` 回 503 或部署時容器啟動失敗 | Cloud Run 沒有 VPC 設定或 `Db__Host` 錯誤 | **Cloud Run → `allmoneyback` →「網路」分頁**確認網路 `amb-vpc`／子網路 `amb-subnet`；**變數與密鑰**確認 `Db__Host` 為 5.3 節記下的 `10.x.x.x`；到「記錄」分頁看錯誤訊息 |
 | log 出現 `password authentication failed` | `db-password` 與資料庫帳號密碼不一致 | **SQL → `amb-pg` → 使用者 → `amb_app` →「⋮ → 變更密碼」**產生新密碼並複製；**Secret Manager → `db-password` → 新增版本**貼上；再到 Cloud Run「編輯並部署新修訂版本」重新部署 |
 | log 出現 `Permission denied on secret` | `amb-run` 缺「Secret Manager 密鑰存取者」 | 重做 7.3 節第一個授權；並確認 Cloud Run 的服務帳戶是 `amb-run` |
+| 7.3 授權時進到「建立新的授權」，授權名稱欄報錯 | 誤入 Privileged Access Manager（暫時性授權功能） | 關閉該面板，改到 **☰ → IAM 與管理 → IAM → 授予存取權**，照 7.3 設定 |
+| Cloud Run 建立頁有「工作數量」「延後執行作業」，建完沒有網址 | 誤建成「工作（Job）」 | 刪除該工作，改用 **Cloud Run → 服務 → 部署容器 → 服務** 重建（10.1） |
 | 憑證一直 `PROVISIONING` 或 `FAILED_NOT_VISIBLE` | DNS 還沒生效，或 A／AAAA 有一個指錯 | 用 Google Admin Toolbox dig 確認兩筆都指向 ALB；舊的 CNAME 要刪除；等 DNS TTL 過期 |
 | 網域回 404 或 `no healthy upstream` | NEG 指到的服務名稱不對 | **網路服務 → 負載平衡 → 負載平衡元件 →「網路端點群組」→ `amb-neg`**，確認 Cloud Run 服務是 `allmoneyback` |
+| LINE 顯示「400 Bad Request：Invalid redirect_uri value. Check if it is registered in a LINE developers site」 | 登入時瀏覽器所用網址（例如 `*.run.app` 直連網址）沒有登記在 LINE Login Channel 的 Callback URL | 照第 14 節「Callback URL 登記的位置與規則」，把失敗頁網址列 `redirect_uri=` 解碼後的完整網址加進去 |
 | LINE 登入後 `redirect_uri` 不符 | Callback URL 與 `App__BaseUrl` 不同 | 兩邊都設 `https://allmoneyback.howhan.com.tw/auth/line/callback`（Cloud Run 變數 `App__BaseUrl` 要是 `https://allmoneyback.howhan.com.tw`） |
 | 排程回 401／403 | `Jobs__Audience` 或 `Jobs__ServiceAccountEmail` 與排程設定不同 | 確認排程「目標對象」等於 `https://allmoneyback.howhan.com.tw`、服務帳戶是 `amb-scheduler`，並與 Cloud Run 對應變數逐字一致 |
 | 備份工作失敗、主管理員收到 LINE 通知 | Cloud SQL 服務帳戶無法寫 bucket，或 `amb-run` 缺匯出權限 | 重做 6.2 節最後一個授權與 7.2、7.3 節自訂角色 |
 | Migrator 結束碼 1 | 主管理員還沒登入，或資料庫已有帳目 | 先登入；若是重跑，需由 dev 判斷 |
+| 建立執行個體時「資料保護」的自動備份、PITR 是灰色或「不適用」 | 建成了免費試用執行個體，該方案不支援備份 | 見 5.1：升級（5.1.1），或刪除後改建一般付費執行個體（建議） |
+| 升級後 Cloud SQL 費用異常偏高 | 升級後仍是試用方案的 8 vCPU／64 GB | **SQL → `amb-pg` →「編輯」→「機器設定」** 縮到 Sandbox／`db-f1-micro`（5.1.1 第 4 步） |
 | `too many clients already` | `db-f1-micro` 連線數上限 | **SQL → `amb-pg` →「編輯」→「機器設定」**改選 `db-g1-small`（共用核心、1.7 GB），儲存（會重啟數分鐘） |
 
 ## 附錄 B：與 SA 第 14 節的差異
 
 | 項目 | SA 第 14 節 | 本練習版 | 原因 |
 |---|---|---|---|
-| Cloud SQL 等級 | `db-g1-small` | `db-f1-micro`（Sandbox） | 照附圖練習版，較省錢 |
+| Cloud SQL 等級 | `db-g1-small` | `db-f1-micro`（Sandbox，一般付費執行個體） | 照附圖練習版，較省錢；免費試用執行個體不支援備份與 PITR，故不採用（見 5.1） |
 | 資料庫連線 | 公開 IP + Cloud SQL 連接器（Unix socket） | **只用私有 IP**，Direct VPC egress + `Db__Host` | 照附圖；資料庫不暴露在網際網路 |
 | 網域 | Cloud Run 網域對應 + CNAME | 外部 ALB + 代管憑證 + A／AAAA | 照附圖；可掛 Cloud Armor、CDN、IPv6 |
 | Cloud Run 規格 | 未指定 CPU／記憶體 | 1 vCPU／512 MiB，ingress 只允許 ALB | 照附圖 |
