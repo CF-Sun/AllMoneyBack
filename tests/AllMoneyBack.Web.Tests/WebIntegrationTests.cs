@@ -84,11 +84,11 @@ public partial class WebIntegrationTests
         _tdb = await TestDatabase.CreateAsync();
         _factory = new AppFactory(_tdb.ConnectionString);
 
-        // 主管理員先登入，再寫入初始方式與分類（同搬遷程式的 4.4 初始資料）
+        // 主管理員先登入，再寫入主分類（每形式 現金 id 1／3、轉帳 2／4）與子分類（現金底下 泌乳、臨托）
         using var admin = await LoginAsync("Uadmin", "主管理員");
         await _tdb.ExecAsync("""
-            INSERT INTO txn_method (txn_type, name, sort_order) VALUES (1,'現金',10),(1,'轉帳',20),(2,'現金',10),(2,'轉帳',20);
-            INSERT INTO txn_category (txn_type, name, sort_order) VALUES (1,'泌乳',10),(1,'臨托',20),(2,'泌乳',10),(2,'臨托',20);
+            INSERT INTO txn_main_category (txn_type, name, sort_order) VALUES (1,'現金',10),(1,'轉帳',20),(2,'現金',10),(2,'轉帳',20);
+            INSERT INTO txn_sub_category (main_category_id, name, sort_order) VALUES (1,'泌乳',10),(1,'臨托',20),(3,'泌乳',10),(3,'臨托',20);
             """);
     }
 
@@ -190,7 +190,7 @@ public partial class WebIntegrationTests
     {
         using var c = await ApprovedUserAsync("Unormal", "一般人");
         var res = await c.GetAsync("/api/admin/users");
-        var page = await c.GetAsync("/admin/lookups");
+        var page = await c.GetAsync("/admin/categories");
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
@@ -206,7 +206,7 @@ public partial class WebIntegrationTests
         var token = await CsrfAsync(admin);
 
         var noToken = await SendJsonAsync(admin, HttpMethod.Post, "/api/records",
-            new { date = "2026-12-01", amount = 120, type = "expense", methodId = 1 }, null);
+            new { date = "2026-12-01", amount = 120, type = "expense", mainCategoryId = 1 }, null);
         Assert.That(noToken.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         Assert.That(await CodeAsync(noToken), Is.EqualTo("ANTIFORGERY_FAILED"));
 
@@ -214,7 +214,7 @@ public partial class WebIntegrationTests
         var otherId = JsonNode.Parse(await other.GetStringAsync("/api/me"))!["id"]!.GetValue<long>();
 
         var created = await SendJsonAsync(admin, HttpMethod.Post, "/api/records",
-            new { date = "2026-12-01", amount = 120, type = "expense", methodId = 1, note = "午餐", ownerId = otherId, ownerUserId = otherId }, token);
+            new { date = "2026-12-01", amount = 120, type = "expense", mainCategoryId = 1, note = "午餐", ownerId = otherId, ownerUserId = otherId }, token);
         Assert.That(created.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         var rec = JsonNode.Parse(await created.Content.ReadAsStringAsync())!;
         Assert.That(rec["owner"]!["name"]!.GetValue<string>(), Is.EqualTo("主管理員"), "夾帶 ownerId 被忽略");
@@ -222,7 +222,7 @@ public partial class WebIntegrationTests
         var otherToken = await CsrfAsync(other);
         var id = rec["id"]!.GetValue<string>();
         var put = await SendJsonAsync(other, HttpMethod.Put, $"/api/records/{id}",
-            new { date = "2026-12-01", amount = 1, type = "expense", methodId = 1, version = "1" }, otherToken); // v1.1：version 必填（BUG-15）
+            new { date = "2026-12-01", amount = 1, type = "expense", mainCategoryId = 1, version = "1" }, otherToken); // v1.1：version 必填（BUG-15）
         var del = await other.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/records/{id}") { Headers = { { "RequestVerificationToken", otherToken } } });
         await Assert.MultipleAsync(async () =>
         {
@@ -248,8 +248,8 @@ public partial class WebIntegrationTests
     {
         using var admin = await LoginAsync("Uadmin", "主管理員");
         var token = await CsrfAsync(admin);
-        var res = await SendJsonAsync(admin, HttpMethod.Post, "/api/records", new { date = "2026-12-01", amount = 0, type = "expense", methodId = 1 }, token);
-        var mismatch = await SendJsonAsync(admin, HttpMethod.Post, "/api/records", new { date = "2026-12-01", amount = 5, type = "income", methodId = 1 }, token);
+        var res = await SendJsonAsync(admin, HttpMethod.Post, "/api/records", new { date = "2026-12-01", amount = 0, type = "expense", mainCategoryId = 1 }, token);
+        var mismatch = await SendJsonAsync(admin, HttpMethod.Post, "/api/records", new { date = "2026-12-01", amount = 5, type = "income", mainCategoryId = 1 }, token);
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
@@ -269,7 +269,7 @@ public partial class WebIntegrationTests
             Assert.That(res.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(res.Content.Headers.ContentDisposition!.DispositionType, Is.EqualTo("attachment"));
             Assert.That(res.Content.Headers.ContentDisposition.FileName, Does.Contain("records_all_2026-12-01-2026-12-31.csv"));
-            Assert.That(await res.Content.ReadAsStringAsync(), Does.Contain("日期,類型,金額,方式,分類,備註,記錄人"));
+            Assert.That(await res.Content.ReadAsStringAsync(), Does.Contain("日期,形式,金額,主分類,子分類,備註,記錄人"));
         });
         var userScopeMissing = await admin.GetAsync("/api/reports?scope=user&from=2026-12-01&to=2026-12-31");
         Assert.That(userScopeMissing.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));

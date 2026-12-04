@@ -35,7 +35,9 @@ public static class DependencyInjection
 
         services.AddScoped<AuditService>();
         services.AddScoped<UserService>();
-        services.AddScoped<LookupService>();
+        services.AddScoped<CategoryService>();
+        services.AddScoped<LedgerStats>();
+        services.AddScoped<DashboardService>();
         services.AddScoped<RecordService>();
         services.AddScoped<ReportService>();
         services.AddScoped<SettingService>();

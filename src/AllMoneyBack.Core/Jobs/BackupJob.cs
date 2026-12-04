@@ -66,7 +66,7 @@ public class BackupJob(IAppDb db, IBackupClient backup, ILineMessaging line, App
         {
             // [調整] BUG-06：逾時（HttpClient 的 TaskCanceledException）與取消也要推播主管理員（SA 15.2）
             logger.LogError(ex, "Backup failed");
-            var admin = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Role == UserRole.Admin, CancellationToken.None);
+            var admin = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Role == UserRole.Owner, CancellationToken.None);
             if (admin is not null)
             {
                 var reason = ex is OperationCanceledException ? $"逾時或被取消（{ex.Message}）" : ex.Message;

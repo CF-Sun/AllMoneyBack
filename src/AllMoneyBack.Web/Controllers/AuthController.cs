@@ -18,7 +18,7 @@ public class AuthController(IAuthenticationSchemeProvider schemes, IWebHostEnvir
     {
         if (User.Identity?.IsAuthenticated == true)
         {
-            if (await current.GetAsync() is not null) return Redirect("/records");
+            if (await current.GetAsync() is not null) return Redirect("/");
 
             // [調整] BUG-10：Cookie 對應的使用者已被刪 → 先登出清 Cookie，再走一般登入流程
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -26,7 +26,7 @@ public class AuthController(IAuthenticationSchemeProvider schemes, IWebHostEnvir
 
         if (await schemes.GetSchemeAsync(AuthSchemes.Line) is null)
             return View("Message", new MessageModel("LINE 登入尚未設定", "請系統管理者設定 Line:Login:ChannelId 與 ChannelSecret。", "重新整理", "/auth/login"));
-        return Challenge(new AuthenticationProperties { RedirectUri = "/records" }, AuthSchemes.Line);
+        return Challenge(new AuthenticationProperties { RedirectUri = "/" }, AuthSchemes.Line);
     }
 
     /// <summary>
@@ -40,7 +40,7 @@ public class AuthController(IAuthenticationSchemeProvider schemes, IWebHostEnvir
         var user = await users.SignInAsync(lineUserId, name, null);
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user.Id.ToString())], CookieAuthenticationDefaults.AuthenticationScheme);
         await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
-        return Redirect(user.Status == AllMoneyBack.Core.Domain.UserStatus.Active ? "/records" : "/pending");
+        return Redirect(user.Status == AllMoneyBack.Core.Domain.UserStatus.Active ? "/" : "/pending");
     }
 
     [HttpGet("failed")]

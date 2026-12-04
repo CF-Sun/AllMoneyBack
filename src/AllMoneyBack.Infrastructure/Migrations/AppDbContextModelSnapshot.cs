@@ -286,10 +286,6 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("amount");
 
-                    b.Property<int?>("CategoryId")
-                        .HasColumnType("integer")
-                        .HasColumnName("category_id");
-
                     b.Property<Guid?>("ClientRequestId")
                         .HasColumnType("uuid")
                         .HasColumnName("client_request_id");
@@ -304,9 +300,9 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("deleted_at");
 
-                    b.Property<int>("MethodId")
+                    b.Property<int>("MainCategoryId")
                         .HasColumnType("integer")
-                        .HasColumnName("method_id");
+                        .HasColumnName("main_category_id");
 
                     b.Property<string>("Note")
                         .HasMaxLength(200)
@@ -326,6 +322,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("source");
+
+                    b.Property<int?>("SubCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("sub_category_id");
 
                     b.Property<short>("TxnType")
                         .HasColumnType("smallint")
@@ -348,14 +348,14 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasIndex("OwnerUserId")
                         .HasDatabaseName("IX_ledger_record_owner_user_id");
 
-                    b.HasIndex("CategoryId", "TxnType");
-
-                    b.HasIndex("MethodId", "TxnType");
+                    b.HasIndex("MainCategoryId", "TxnType");
 
                     b.HasIndex("OwnerUserId", "ClientRequestId")
                         .IsUnique()
                         .HasDatabaseName("ux_record_owner_client_req")
                         .HasFilter("client_request_id IS NOT NULL");
+
+                    b.HasIndex("SubCategoryId", "MainCategoryId");
 
                     b.ToTable("ledger_record", (string)null);
                 });
@@ -378,7 +378,7 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.ToTable("line_webhook_event", (string)null);
                 });
 
-            modelBuilder.Entity("AllMoneyBack.Core.Domain.TxnCategory", b =>
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.MainCategory", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -425,19 +425,20 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("updated_by");
 
-                    b.HasKey("Id");
+                    b.HasKey("Id")
+                        .HasName("txn_main_category_pkey");
 
                     b.HasAlternateKey("Id", "TxnType")
-                        .HasName("uq_txn_category_id_type");
+                        .HasName("uq_txn_main_category_id_type");
 
                     b.HasIndex("CreatedBy");
 
                     b.HasIndex("UpdatedBy");
 
-                    b.ToTable("txn_category", (string)null);
+                    b.ToTable("txn_main_category", (string)null);
                 });
 
-            modelBuilder.Entity("AllMoneyBack.Core.Domain.TxnMethod", b =>
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.SubCategory", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -460,6 +461,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
 
+                    b.Property<int>("MainCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("main_category_id");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -469,10 +474,6 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer")
                         .HasColumnName("sort_order");
-
-                    b.Property<short>("TxnType")
-                        .HasColumnType("smallint")
-                        .HasColumnName("txn_type");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .ValueGeneratedOnAdd()
@@ -486,14 +487,16 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasAlternateKey("Id", "TxnType")
-                        .HasName("uq_txn_method_id_type");
+                    b.HasAlternateKey("Id", "MainCategoryId")
+                        .HasName("uq_txn_sub_category_id_main");
 
                     b.HasIndex("CreatedBy");
 
+                    b.HasIndex("MainCategoryId");
+
                     b.HasIndex("UpdatedBy");
 
-                    b.ToTable("txn_method", (string)null);
+                    b.ToTable("txn_sub_category", (string)null);
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.UserSetting", b =>
@@ -588,29 +591,29 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
 
-                    b.HasOne("AllMoneyBack.Core.Domain.TxnCategory", "Category")
+                    b.HasOne("AllMoneyBack.Core.Domain.MainCategory", "MainCategory")
                         .WithMany()
-                        .HasForeignKey("CategoryId", "TxnType")
-                        .HasPrincipalKey("Id", "TxnType")
-                        .OnDelete(DeleteBehavior.NoAction)
-                        .HasConstraintName("fk_record_category");
-
-                    b.HasOne("AllMoneyBack.Core.Domain.TxnMethod", "Method")
-                        .WithMany()
-                        .HasForeignKey("MethodId", "TxnType")
+                        .HasForeignKey("MainCategoryId", "TxnType")
                         .HasPrincipalKey("Id", "TxnType")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
-                        .HasConstraintName("fk_record_method");
+                        .HasConstraintName("fk_record_main_category");
 
-                    b.Navigation("Category");
+                    b.HasOne("AllMoneyBack.Core.Domain.SubCategory", "SubCategory")
+                        .WithMany()
+                        .HasForeignKey("SubCategoryId", "MainCategoryId")
+                        .HasPrincipalKey("Id", "MainCategoryId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_record_sub_category");
 
-                    b.Navigation("Method");
+                    b.Navigation("MainCategory");
 
                     b.Navigation("Owner");
+
+                    b.Navigation("SubCategory");
                 });
 
-            modelBuilder.Entity("AllMoneyBack.Core.Domain.TxnCategory", b =>
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.MainCategory", b =>
                 {
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
@@ -623,17 +626,25 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.NoAction);
                 });
 
-            modelBuilder.Entity("AllMoneyBack.Core.Domain.TxnMethod", b =>
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.SubCategory", b =>
                 {
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("CreatedBy")
                         .OnDelete(DeleteBehavior.NoAction);
 
+                    b.HasOne("AllMoneyBack.Core.Domain.MainCategory", "MainCategory")
+                        .WithMany()
+                        .HasForeignKey("MainCategoryId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UpdatedBy")
                         .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("MainCategory");
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.UserSetting", b =>

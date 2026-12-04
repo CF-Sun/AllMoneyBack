@@ -11,8 +11,8 @@ namespace AllMoneyBack.Infrastructure.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IAppDb, IDataProtectionKeyContext
 {
     public DbSet<AppUser> Users => Set<AppUser>();
-    public DbSet<TxnMethod> Methods => Set<TxnMethod>();
-    public DbSet<TxnCategory> Categories => Set<TxnCategory>();
+    public DbSet<MainCategory> MainCategories => Set<MainCategory>();
+    public DbSet<SubCategory> SubCategories => Set<SubCategory>();
     public DbSet<LedgerRecord> Records => Set<LedgerRecord>();
     public DbSet<UserSetting> UserSettings => Set<UserSetting>();
     public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
@@ -43,12 +43,48 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             e.HasIndex(x => x.LineUserId).IsUnique().HasDatabaseName("uq_app_user_line");
             e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.StatusChangedBy).OnDelete(DeleteBehavior.NoAction);
-            e.Ignore(x => x.IsAdmin);
+            e.Ignore(x => x.IsOwner);
+            e.Ignore(x => x.CanManageCategories);
             e.Ignore(x => x.IsActive);
         });
 
-        MapLookup<TxnMethod>(b, "txn_method");
-        MapLookup<TxnCategory>(b, "txn_category");
+        // [調整] V003：txn_method 改名 txn_main_category（id 不變）；新增 txn_sub_category（SA 3.2）
+        b.Entity<MainCategory>(e =>
+        {
+            e.ToTable("txn_main_category");
+            e.HasKey(x => x.Id).HasName("txn_main_category_pkey");
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.TxnType).HasColumnName("txn_type");
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(30).IsRequired();
+            e.Property(x => x.SortOrder).HasColumnName("sort_order");
+            e.Property(x => x.IsActive).HasColumnName("is_active");
+            e.Property(x => x.CreatedBy).HasColumnName("created_by");
+            e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasAlternateKey(x => new { x.Id, x.TxnType }).HasName("uq_txn_main_category_id_type");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
+        });
+
+        b.Entity<SubCategory>(e =>
+        {
+            e.ToTable("txn_sub_category");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            e.Property(x => x.MainCategoryId).HasColumnName("main_category_id");
+            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(30).IsRequired();
+            e.Property(x => x.SortOrder).HasColumnName("sort_order");
+            e.Property(x => x.IsActive).HasColumnName("is_active");
+            e.Property(x => x.CreatedBy).HasColumnName("created_by");
+            e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasAlternateKey(x => new { x.Id, x.MainCategoryId }).HasName("uq_txn_sub_category_id_main");
+            e.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => x.MainCategoryId).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
+        });
 
         b.Entity<LedgerRecord>(e =>
         {
@@ -59,8 +95,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.RecordDate).HasColumnName("record_date");
             e.Property(x => x.Amount).HasColumnName("amount");
             e.Property(x => x.TxnType).HasColumnName("txn_type");
-            e.Property(x => x.MethodId).HasColumnName("method_id");
-            e.Property(x => x.CategoryId).HasColumnName("category_id");
+            e.Property(x => x.MainCategoryId).HasColumnName("main_category_id");
+            e.Property(x => x.SubCategoryId).HasColumnName("sub_category_id");
             e.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
             e.Property(x => x.Source).HasColumnName("source").HasMaxLength(10);
             e.Property(x => x.DeletedAt).HasColumnName("deleted_at");
@@ -73,10 +109,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.OwnerUserId, x.ClientRequestId }).IsUnique()
                 .HasDatabaseName("ux_record_owner_client_req").HasFilter("client_request_id IS NOT NULL");
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId).OnDelete(DeleteBehavior.NoAction);
-            e.HasOne(x => x.Method).WithMany().HasForeignKey(x => new { x.MethodId, x.TxnType })
-                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_record_method").OnDelete(DeleteBehavior.NoAction);
-            e.HasOne(x => x.Category).WithMany().HasForeignKey(x => new { x.CategoryId, x.TxnType })
-                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_record_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => new { x.MainCategoryId, x.TxnType })
+                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_record_main_category").OnDelete(DeleteBehavior.NoAction);
+            // 子分類必須屬於該主分類：複合 FK (sub_category_id, main_category_id)，MATCH SIMPLE（NULL 不檢查）
+            e.HasOne(x => x.SubCategory).WithMany().HasForeignKey(x => new { x.SubCategoryId, x.MainCategoryId })
+                .HasPrincipalKey(s => new { s.Id, s.MainCategoryId }).HasConstraintName("fk_record_sub_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
         });
 
         b.Entity<UserSetting>(e =>
@@ -160,27 +197,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
             e.Property(x => x.FriendlyName).HasColumnName("friendly_name");
             e.Property(x => x.Xml).HasColumnName("xml");
-        });
-    }
-
-    private static void MapLookup<T>(ModelBuilder b, string table) where T : LookupItem
-    {
-        b.Entity<T>(e =>
-        {
-            e.ToTable(table);
-            e.HasKey(x => x.Id);
-            e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
-            e.Property(x => x.TxnType).HasColumnName("txn_type");
-            e.Property(x => x.Name).HasColumnName("name").HasMaxLength(30).IsRequired();
-            e.Property(x => x.SortOrder).HasColumnName("sort_order");
-            e.Property(x => x.IsActive).HasColumnName("is_active");
-            e.Property(x => x.CreatedBy).HasColumnName("created_by");
-            e.Property(x => x.UpdatedBy).HasColumnName("updated_by");
-            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
-            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
-            e.HasAlternateKey(x => new { x.Id, x.TxnType }).HasName($"uq_{table}_id_type");
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
         });
     }
 }

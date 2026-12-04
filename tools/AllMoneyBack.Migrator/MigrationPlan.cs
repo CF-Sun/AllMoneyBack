@@ -17,14 +17,14 @@ public record LegacyRecord(
     object? CreatedAt,
     object? UpdatedAt);
 
-/// <summary>轉換後要寫入 ledger_record 的一列。方式／分類以名稱表示，寫入時再對到初始資料的 id</summary>
+/// <summary>轉換後要寫入 ledger_record 的一列。主／子分類以名稱表示，寫入時再對到 id（舊「方式」→ 主分類、「分類」→ 子分類）</summary>
 public record PlannedRecord(
     Guid Id,
     DateOnly Date,
     int Amount,
     short TxnType,
-    string MethodName,
-    string? CategoryName,
+    string MainName,
+    string? SubName,
     string? Note,
     string Source,
     DateTimeOffset? DeletedAt,
@@ -64,7 +64,7 @@ public static partial class MigrationPlanner
 {
     public const int TrashDays = 30;
 
-    /// <summary>方式初始資料（4.4）：舊值 → 名稱</summary>
+    /// <summary>主分類初始資料（原「方式」）：舊 payment_method → 名稱</summary>
     public static readonly IReadOnlyDictionary<string, string> MethodMap = new Dictionary<string, string>
     {
         ["cash"] = "現金",
@@ -73,8 +73,8 @@ public static partial class MigrationPlanner
 
     public static readonly IReadOnlyList<string> Categories = ["泌乳", "臨托"];
 
-    /// <summary>初始資料：(txn_type, name, sort_order)</summary>
-    public static IEnumerable<(short Type, string Name, int Sort)> SeedMethods()
+    /// <summary>主分類種子：(txn_type, name, sort_order)，支出、收入各「現金 10、轉帳 20」</summary>
+    public static IEnumerable<(short Type, string Name, int Sort)> SeedMainCategories()
     {
         foreach (short t in new short[] { 1, 2 })
         {
@@ -83,7 +83,8 @@ public static partial class MigrationPlanner
         }
     }
 
-    public static IEnumerable<(short Type, string Name, int Sort)> SeedCategories()
+    /// <summary>子分類名稱與排序（原「分類」）；實際掛在哪個主分類由 CategoryTreePlanner 依資料決定</summary>
+    public static IEnumerable<(short Type, string Name, int Sort)> SeedSubCategoryNames()
     {
         foreach (short t in new short[] { 1, 2 })
         {
@@ -204,8 +205,8 @@ public static partial class MigrationPlanner
             var type = r.TxnType == 1 ? "expense" : "income";
             Add($"{bucket}:all", r.Amount);
             Add($"{bucket}:{type}", r.Amount);
-            Add($"method:{type}:{r.MethodName}", r.Amount);
-            Add($"category:{type}:{r.CategoryName ?? "(未分類)"}", r.Amount);
+            Add($"main:{type}:{r.MainName}", r.Amount);
+            Add($"sub:{type}:{r.MainName}:{r.SubName ?? "(未選子分類)"}", r.Amount);
         }
 
         return new Summary(rows);

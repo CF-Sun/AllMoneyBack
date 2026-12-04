@@ -10,8 +10,9 @@ namespace AllMoneyBack.Web.Controllers;
 /// <summary>Razor 頁面。資料由各頁 JS 呼叫 /api/*。</summary>
 public class PagesController(CurrentUser current) : Controller
 {
+    /// <summary>[調整] 首頁＝儀表板（US-16）</summary>
     [HttpGet("/")]
-    public IActionResult Home() => Redirect("/records");
+    public Task<IActionResult> Home() => PageAsync("Dashboard", "首頁");
 
     [HttpGet("/records")]
     public Task<IActionResult> Records() => PageAsync("Records", "帳務紀錄");
@@ -26,12 +27,16 @@ public class PagesController(CurrentUser current) : Controller
     public Task<IActionResult> Settings() => PageAsync("Settings", "設定");
 
     [HttpGet("/admin/users")]
-    [Authorize(Policy = Policies.AdminOnly)]
+    [Authorize(Policy = Policies.OwnerOnly)]
     public Task<IActionResult> AdminUsers() => PageAsync("AdminUsers", "帳號管理");
 
+    [HttpGet("/admin/categories")]
+    [Authorize(Policy = Policies.CategoryManager)]
+    public Task<IActionResult> AdminCategories() => PageAsync("AdminCategories", "分類維護");
+
+    /// <summary>[調整] 舊網址轉到分類維護（D28）</summary>
     [HttpGet("/admin/lookups")]
-    [Authorize(Policy = Policies.AdminOnly)]
-    public Task<IActionResult> AdminLookups() => PageAsync("AdminLookups", "方式與分類");
+    public IActionResult AdminLookups() => Redirect("/admin/categories");
 
     /// <summary>待開通／已拒絕／已停用：只顯示狀態，沒有選單、沒有任何資料（US-02）</summary>
     [HttpGet("/pending")]
@@ -41,12 +46,12 @@ public class PagesController(CurrentUser current) : Controller
         var user = await current.GetAsync();
         if (user is null)
         {
-            // [調整] BUG-10：Cookie 有效但使用者列已不存在 → 先登出清 Cookie，避免 /records ↔ /pending ↔ /auth/login 無限轉址
+            // [調整] BUG-10：Cookie 有效但使用者列已不存在 → 先登出清 Cookie，避免 / ↔ /pending ↔ /auth/login 無限轉址
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Redirect("/auth/login");
         }
 
-        if (user.Status == UserStatus.Active) return Redirect("/records");
+        if (user.Status == UserStatus.Active) return Redirect("/");
         var text = user.Status switch
         {
             UserStatus.Rejected => "您的申請未獲同意",

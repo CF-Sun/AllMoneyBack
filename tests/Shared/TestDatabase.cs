@@ -1,5 +1,7 @@
 using AllMoneyBack.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 
 namespace AllMoneyBack.Tests.Shared;
@@ -24,7 +26,8 @@ public sealed class TestDatabase : IAsyncDisposable
 
     public static string? ServerConnectionString => Environment.GetEnvironmentVariable("AMB_TEST_PG");
 
-    public static async Task<TestDatabase> CreateAsync()
+    /// <summary>建立測試資料庫；targetMigration 有給時只套用到該版（例如 V003 轉換測試先停在 V002）</summary>
+    public static async Task<TestDatabase> CreateAsync(string? targetMigration = null)
     {
         var server = ServerConnectionString;
         if (string.IsNullOrEmpty(server)) Assert.Ignore("未設定 AMB_TEST_PG，略過 PostgreSQL 整合測試");
@@ -39,8 +42,24 @@ public sealed class TestDatabase : IAsyncDisposable
         }
 
         var cs = new NpgsqlConnectionStringBuilder(server) { Database = name, Pooling = false }.ConnectionString;
-        await using (var db = CreateContext(cs)) await db.Database.MigrateAsync();
-        return new TestDatabase(server!, name, cs);
+        var tdb = new TestDatabase(server!, name, cs);
+        await tdb.MigrateToAsync(targetMigration);
+        return tdb;
+    }
+
+    /// <summary>套用（或回退）到指定 Migration；null = 最新版</summary>
+    public async Task MigrateToAsync(string? targetMigration)
+    {
+        await using var db = CreateContext(ConnectionString);
+        await db.GetService<IMigrator>().MigrateAsync(targetMigration);
+    }
+
+    public async Task<object?> ScalarAsync(string sql)
+    {
+        await using var conn = new NpgsqlConnection(ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        return await cmd.ExecuteScalarAsync();
     }
 
     public static AppDbContext CreateContext(string cs)

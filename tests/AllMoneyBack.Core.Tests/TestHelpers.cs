@@ -57,7 +57,9 @@ public sealed class Services : IAsyncDisposable
     public FakeLine Line { get; } = new();
     public AuditService Audit { get; }
     public UserService Users { get; }
-    public LookupService Lookups { get; }
+    public CategoryService Categories { get; }
+    public LedgerStats Stats { get; }
+    public DashboardService Dashboard { get; }
     public RecordService Records { get; }
     public ReportService Reports { get; }
     public SettingService Settings { get; }
@@ -70,17 +72,19 @@ public sealed class Services : IAsyncDisposable
         Time = new AppTime(Clock);
         Audit = new AuditService(Db);
         Users = new UserService(Db, Audit, Time);
-        Lookups = new LookupService(Db, Audit, Time);
+        Categories = new CategoryService(Db, Audit, Time);
+        Stats = new LedgerStats(Db);
+        Dashboard = new DashboardService(Db, Stats, Users, Time);
         Records = new RecordService(Db, Audit, Time);
         Reports = new ReportService(Db);
         Settings = new SettingService(Db, Time);
         Budget = new BudgetService(Db, Line, Time, NullLogger<BudgetService>.Instance);
     }
 
-    public ChatService Chat(IClaudeClient claude) => new(claude, new ChatHistory(Db), Lookups, Records, Budget, Time,
+    public ChatService Chat(IClaudeClient claude) => new(claude, new ChatHistory(Db), Categories, Records, Budget, Time,
         new ChatOptions(), NullLogger<ChatService>.Instance);
 
-    /// <summary>建立主管理員與一般使用者，並寫入 4.4 初始方式與分類</summary>
+    /// <summary>建立主管理員與一般使用者；每個形式建主分類「現金」「轉帳」，兩者底下各有子分類「泌乳」「臨托」</summary>
     public async Task<(AppUser Admin, AppUser User)> SeedAsync()
     {
         var admin = await Users.SignInAsync("Uadmin", "主管理員", null);
@@ -88,21 +92,23 @@ public sealed class Services : IAsyncDisposable
         await Users.ChangeStatusAsync(admin.Id, user.Id, UserAction.Approve);
         foreach (var t in new[] { TxnType.Expense, TxnType.Income })
         {
-            await Lookups.CreateAsync(admin.Id, LookupKind.Method, t, "現金");
-            await Lookups.CreateAsync(admin.Id, LookupKind.Method, t, "轉帳");
-            await Lookups.CreateAsync(admin.Id, LookupKind.Category, t, "泌乳");
-            await Lookups.CreateAsync(admin.Id, LookupKind.Category, t, "臨托");
+            foreach (var main in new[] { "現金", "轉帳" })
+            {
+                var m = await Categories.CreateMainAsync(admin.Id, t, main);
+                await Categories.CreateSubAsync(admin.Id, m.Id, "泌乳");
+                await Categories.CreateSubAsync(admin.Id, m.Id, "臨托");
+            }
         }
 
         Db.ClearTracker();
         return (admin, (await Users.FindAsync(user.Id))!);
     }
 
-    public async Task<int> MethodIdAsync(TxnType t, string name)
-        => (await Lookups.ListAsync(LookupKind.Method, t, true)).Single(x => x.Name == name).Id;
+    public async Task<int> MainIdAsync(TxnType t, string name)
+        => (await Categories.TreeAsync(t, true)).Single(x => x.Name == name).Id;
 
-    public async Task<int> CategoryIdAsync(TxnType t, string name)
-        => (await Lookups.ListAsync(LookupKind.Category, t, true)).Single(x => x.Name == name).Id;
+    public async Task<int> SubIdAsync(TxnType t, string main, string sub)
+        => (await Categories.TreeAsync(t, true)).Single(x => x.Name == main).Subs.Single(x => x.Name == sub).Id;
 
     public ValueTask DisposeAsync() => Db.DisposeAsync();
 }

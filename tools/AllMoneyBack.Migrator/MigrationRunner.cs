@@ -27,8 +27,8 @@ public record MigrationReport(
     IReadOnlyList<string> Diffs,
     IReadOnlyDictionary<string, long[]> Source,
     IReadOnlyDictionary<string, long[]> Target,
-    IReadOnlyDictionary<string, int> MethodIds,
-    IReadOnlyDictionary<string, int> CategoryIds,
+    IReadOnlyDictionary<string, int> MainCategoryIds,
+    IReadOnlyDictionary<string, int> SubCategoryIds,
     double ElapsedSeconds);
 
 /// <summary>
@@ -65,7 +65,7 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             return Fail(MigrationExit.PrecheckFailed, 0, [$"app_user 必須剛好一位已開通的主管理員（目前 {admins.Count} 位）。請主管理員先用 LINE 登入新系統。"]);
         var adminId = admins[0];
 
-        foreach (var table in new[] { "ledger_record", "txn_method", "txn_category" })
+        foreach (var table in new[] { "ledger_record", "txn_main_category", "txn_sub_category" })
         {
             // 資料表名稱為程式內固定常數，非使用者輸入
             await using var cmd = new NpgsqlCommand($"SELECT EXISTS (SELECT 1 FROM {table})", pg);
@@ -91,24 +91,26 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
 
         // 3. 單一交易
         await using var tx = await pg.BeginTransactionAsync(ct);
-        var methodIds = new Dictionary<string, int>();
-        var categoryIds = new Dictionary<string, int>();
-        foreach (var (type, name, sort) in MigrationPlanner.SeedMethods())
-            methodIds[$"{type}:{name}"] = await InsertLookupAsync(pg, tx, "txn_method", type, name, sort, adminId, ct);
-        foreach (var (type, name, sort) in MigrationPlanner.SeedCategories())
-            categoryIds[$"{type}:{name}"] = await InsertLookupAsync(pg, tx, "txn_category", type, name, sort, adminId, ct);
+        // [調整] V003 結構：主分類種子＋依資料推出的子分類（SA 3.6，與 V003 Migration 同一套規則）
+        var mainIds = new Dictionary<string, int>();
+        var subIds = new Dictionary<string, int>();
+        foreach (var (type, name, sort) in MigrationPlanner.SeedMainCategories())
+            mainIds[$"{type}:{name}"] = await InsertMainAsync(pg, tx, type, name, sort, adminId, ct);
+        var tree = CategoryTreePlanner.Plan(plan.Records, MigrationPlanner.SeedMainCategories(), MigrationPlanner.SeedSubCategoryNames());
+        foreach (var sub in tree.Subs)
+            subIds[$"{sub.Type}:{sub.MainName}:{sub.Name}"] = await InsertSubAsync(pg, tx, mainIds[$"{sub.Type}:{sub.MainName}"], sub.Name, sub.Sort, adminId, ct);
 
         await using (var cmd = new NpgsqlCommand(
-                         "INSERT INTO ledger_record (id, owner_user_id, record_date, amount, txn_type, method_id, category_id, note, source, deleted_at, created_at, updated_at) " +
-                         "VALUES (@id, @owner, @date, @amount, @type, @method, @category, @note, @source, @deleted, @created, @updated)", pg, tx))
+                         "INSERT INTO ledger_record (id, owner_user_id, record_date, amount, txn_type, main_category_id, sub_category_id, note, source, deleted_at, created_at, updated_at) " +
+                         "VALUES (@id, @owner, @date, @amount, @type, @main, @sub, @note, @source, @deleted, @created, @updated)", pg, tx))
         {
             var pId = cmd.Parameters.Add("id", NpgsqlDbType.Uuid);
             var pOwner = cmd.Parameters.Add("owner", NpgsqlDbType.Bigint);
             var pDate = cmd.Parameters.Add("date", NpgsqlDbType.Date);
             var pAmount = cmd.Parameters.Add("amount", NpgsqlDbType.Integer);
             var pType = cmd.Parameters.Add("type", NpgsqlDbType.Smallint);
-            var pMethod = cmd.Parameters.Add("method", NpgsqlDbType.Integer);
-            var pCategory = cmd.Parameters.Add("category", NpgsqlDbType.Integer);
+            var pMain = cmd.Parameters.Add("main", NpgsqlDbType.Integer);
+            var pSub = cmd.Parameters.Add("sub", NpgsqlDbType.Integer);
             var pNote = cmd.Parameters.Add("note", NpgsqlDbType.Varchar);
             var pSource = cmd.Parameters.Add("source", NpgsqlDbType.Varchar);
             var pDeleted = cmd.Parameters.Add("deleted", NpgsqlDbType.TimestampTz);
@@ -122,8 +124,8 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
                 pDate.Value = r.Date;
                 pAmount.Value = r.Amount;
                 pType.Value = r.TxnType;
-                pMethod.Value = methodIds[$"{r.TxnType}:{r.MethodName}"];
-                pCategory.Value = r.CategoryName is null ? DBNull.Value : categoryIds[$"{r.TxnType}:{r.CategoryName}"];
+                pMain.Value = mainIds[$"{r.TxnType}:{r.MainName}"];
+                pSub.Value = r.SubName is null ? DBNull.Value : subIds[$"{r.TxnType}:{r.MainName}:{r.SubName}"];
                 pNote.Value = (object?)r.Note ?? DBNull.Value;
                 pSource.Value = r.Source;
                 pDeleted.Value = r.DeletedAt is { } d ? d.UtcDateTime : DBNull.Value;
@@ -180,15 +182,25 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
         return new MigrationReport(dryRun, commit, exit, adminId, legacy.Count, plan.Records.Count, plan.SkippedOldTrash, [], diffs,
             source.Rows.ToDictionary(kv => kv.Key, kv => new[] { kv.Value.Count, kv.Value.Amount }),
             target.Rows.ToDictionary(kv => kv.Key, kv => new[] { kv.Value.Count, kv.Value.Amount }),
-            methodIds, categoryIds, sw.Elapsed.TotalSeconds);
+            mainIds, subIds, sw.Elapsed.TotalSeconds);
     }
 
-    private static async Task<int> InsertLookupAsync(NpgsqlConnection pg, NpgsqlTransaction tx, string table, short type, string name, int sort, long adminId, CancellationToken ct)
+    private static async Task<int> InsertMainAsync(NpgsqlConnection pg, NpgsqlTransaction tx, short type, string name, int sort, long adminId, CancellationToken ct)
     {
-        // table 只會是 txn_method／txn_category 兩個常數
         await using var cmd = new NpgsqlCommand(
-            $"INSERT INTO {table} (txn_type, name, sort_order, created_by, updated_by) VALUES (@t, @n, @s, @u, @u) RETURNING id", pg, tx);
+            "INSERT INTO txn_main_category (txn_type, name, sort_order, created_by, updated_by) VALUES (@t, @n, @s, @u, @u) RETURNING id", pg, tx);
         cmd.Parameters.AddWithValue("t", type);
+        cmd.Parameters.AddWithValue("n", name);
+        cmd.Parameters.AddWithValue("s", sort);
+        cmd.Parameters.AddWithValue("u", adminId);
+        return (int)(await cmd.ExecuteScalarAsync(ct))!;
+    }
+
+    private static async Task<int> InsertSubAsync(NpgsqlConnection pg, NpgsqlTransaction tx, int mainId, string name, int sort, long adminId, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand(
+            "INSERT INTO txn_sub_category (main_category_id, name, sort_order, created_by, updated_by) VALUES (@m, @n, @s, @u, @u) RETURNING id", pg, tx);
+        cmd.Parameters.AddWithValue("m", mainId);
         cmd.Parameters.AddWithValue("n", name);
         cmd.Parameters.AddWithValue("s", sort);
         cmd.Parameters.AddWithValue("u", adminId);
@@ -200,11 +212,11 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
         const string sql = """
             SELECT CASE WHEN r.deleted_at IS NULL THEN 'live' ELSE 'trash' END AS bucket,
                    CASE r.txn_type WHEN 1 THEN 'expense' ELSE 'income' END AS type,
-                   m.name AS method, coalesce(c.name, '(未分類)') AS category,
+                   m.name AS main, coalesce(s.name, '(未選子分類)') AS sub,
                    count(*) AS cnt, sum(r.amount) AS amount
             FROM ledger_record r
-            JOIN txn_method m ON m.id = r.method_id
-            LEFT JOIN txn_category c ON c.id = r.category_id
+            JOIN txn_main_category m ON m.id = r.main_category_id
+            LEFT JOIN txn_sub_category s ON s.id = r.sub_category_id
             GROUP BY 1, 2, 3, 4
             """;
         var rows = new Dictionary<string, (long, long)>();
@@ -225,8 +237,8 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             var amount = Convert.ToInt64(rd.GetValue(5));
             Add($"{bucket}:all", cnt, amount);
             Add($"{bucket}:{type}", cnt, amount);
-            Add($"method:{type}:{rd.GetString(2)}", cnt, amount);
-            Add($"category:{type}:{rd.GetString(3)}", cnt, amount);
+            Add($"main:{type}:{rd.GetString(2)}", cnt, amount);
+            Add($"sub:{type}:{rd.GetString(2)}:{rd.GetString(3)}", cnt, amount);
         }
 
         return new Summary(rows);

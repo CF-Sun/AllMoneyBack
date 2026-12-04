@@ -1,4 +1,4 @@
-// 帳號管理（主管理員）：待開通／已開通／已停用／已拒絕（US-04）
+// 帳號管理（主管理員）：待開通／已開通／已停用／已拒絕（US-04）、指派或取消管理員（US-25）
 (function () {
   "use strict";
   const { api, esc, toast, me } = window.AMB;
@@ -30,17 +30,32 @@
       users
         .map((u) => {
           const self = u.id === me;
-          const admin = u.role === "admin";
-          const btns = self || admin ? `<span class="text-xs text-gray-400">${admin ? "主管理員" : ""}</span>` : (ACTIONS[status] || [])
-            .map(([a, label, cls]) => `<button type="button" data-id="${u.id}" data-action="${a}" class="act-btn pressable h-10 rounded-full px-4 text-sm font-semibold ${cls}">${label}</button>`)
-            .join("");
+          const owner = u.role === "owner";
+          // 已開通者可設為／取消管理員（只能指派給已開通的人，R2）
+          const roleBtn =
+            status === "active" && !owner
+              ? u.role === "manager"
+                ? `<button type="button" data-id="${u.id}" data-role="user" class="role-btn pressable h-10 rounded-full bg-gray-100 px-4 text-sm font-semibold text-gray-600 hover:bg-gray-200">取消管理員</button>`
+                : `<button type="button" data-id="${u.id}" data-role="manager" class="role-btn pressable h-10 rounded-full bg-indigo-50 px-4 text-sm font-semibold text-indigo-700 hover:bg-indigo-100">設為管理員</button>`
+              : "";
+          const btns =
+            self || owner
+              ? ""
+              : roleBtn +
+                (ACTIONS[status] || [])
+                  .map(([a, label, cls]) => `<button type="button" data-id="${u.id}" data-action="${a}" class="act-btn pressable h-10 rounded-full px-4 text-sm font-semibold ${cls}">${label}</button>`)
+                  .join("");
+          const badge =
+            u.role === "user"
+              ? ""
+              : `<span class="ml-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${owner ? "bg-amber-100 text-amber-700" : "bg-indigo-50 text-indigo-700"}">${esc(u.roleLabel)}</span>`;
           const avatar = u.pictureUrl
             ? `<img src="${esc(u.pictureUrl)}" alt="" class="h-10 w-10 rounded-full object-cover" referrerpolicy="no-referrer" />`
-            : '<div class="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-400">${AMBIcon("user", "h-5 w-5")}</div>';
+            : `<div class="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-400">${AMBIcon("user", "h-5 w-5")}</div>`;
           return `<div class="flex flex-wrap items-center gap-3 px-4 py-3">
             ${avatar}
             <div class="min-w-0 flex-1">
-              <div class="truncate text-sm font-medium text-gray-800">${esc(u.name)}${self ? "（你）" : ""}</div>
+              <div class="truncate text-sm font-medium text-gray-800">${esc(u.name)}${self ? "（你）" : ""}${badge}</div>
               <div class="text-xs text-gray-500">首次登入 ${fmt(u.createdAt)} · 最近登入 ${fmt(u.lastLoginAt)}</div>
             </div>
             <div class="ml-auto flex gap-2">${btns}</div>
@@ -66,11 +81,12 @@
   });
 
   body.addEventListener("click", async (e) => {
-    const b = e.target.closest(".act-btn");
+    const b = e.target.closest(".act-btn, .role-btn");
     if (!b) return;
     b.disabled = true;
     try {
-      await api("POST", `/api/admin/users/${b.dataset.id}/${b.dataset.action}`);
+      if (b.classList.contains("role-btn")) await api("PUT", `/api/admin/users/${b.dataset.id}/role`, { role: b.dataset.role });
+      else await api("POST", `/api/admin/users/${b.dataset.id}/${b.dataset.action}`);
       toast("已更新 ✓");
     } catch (err) {
       toast(err.message);

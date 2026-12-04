@@ -17,7 +17,7 @@ internal static class ApiHelpers
     public static TxnType ParseType(string? s)
         => TxnTypes.TryParse(s, out var t)
             ? t
-            : throw AppException.Validation("類型需為 expense 或 income", new Dictionary<string, string> { ["type"] = "需為 expense 或 income" });
+            : throw AppException.Validation("形式需為 expense 或 income", new Dictionary<string, string> { ["type"] = "需為 expense 或 income" });
 
     public static TxnType? ParseOptionalType(string? s) => string.IsNullOrWhiteSpace(s) ? null : ParseType(s);
 }

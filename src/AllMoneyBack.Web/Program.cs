@@ -86,12 +86,12 @@ auth
             if (IsApi(ctx.Request))
             {
                 await (active
-                    ? ApiExceptionHandler.WriteErrorAsync(ctx.HttpContext, 403, ErrorCodes.Forbidden, "需要主管理員權限")
+                    ? ApiExceptionHandler.WriteErrorAsync(ctx.HttpContext, 403, ErrorCodes.Forbidden, "你沒有此功能的權限")
                     : ApiExceptionHandler.WriteErrorAsync(ctx.HttpContext, 403, ErrorCodes.AccountNotActive, "帳號尚未開通或已停用"));
                 return;
             }
 
-            ctx.Response.Redirect(active ? "/records" : "/pending");
+            ctx.Response.Redirect(active ? "/" : "/pending"); // [調整] 已開通但權限不足導回首頁（SA 2.7）
         };
     })
     .AddJwtBearer("SchedulerOidc", o =>
@@ -153,7 +153,7 @@ if (lineLogin.IsConfigured)
                 CookieAuthenticationDefaults.AuthenticationScheme);
             ctx.Principal = new ClaimsPrincipal(identity);
             ctx.Properties!.IsPersistent = true;
-            ctx.Properties.RedirectUri = user.Status == UserStatus.Active ? "/records" : "/pending";
+            ctx.Properties.RedirectUri = user.Status == UserStatus.Active ? "/" : "/pending";
         };
         o.Events.OnRemoteFailure = ctx =>
         {
@@ -170,12 +170,14 @@ if (lineLogin.IsConfigured)
 builder.Services.AddAuthorization(o =>
 {
     var active = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme)
-        .RequireAuthenticatedUser().AddRequirements(new ActiveUserRequirement(false)).Build();
+        .RequireAuthenticatedUser().AddRequirements(new ActiveUserRequirement()).Build();
     o.FallbackPolicy = active;
     o.AddPolicy(Policies.Active, active);
     o.AddPolicy(Policies.Signed, p => p.AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme).RequireAuthenticatedUser());
-    o.AddPolicy(Policies.AdminOnly, p => p.AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
-        .RequireAuthenticatedUser().AddRequirements(new ActiveUserRequirement(true)));
+    o.AddPolicy(Policies.OwnerOnly, p => p.AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
+        .RequireAuthenticatedUser().AddRequirements(new ActiveUserRequirement(UserRole.Owner)));
+    o.AddPolicy(Policies.CategoryManager, p => p.AddAuthenticationSchemes(CookieAuthenticationDefaults.AuthenticationScheme)
+        .RequireAuthenticatedUser().AddRequirements(new ActiveUserRequirement(UserRole.Owner, UserRole.Manager)));
     o.AddPolicy(Policies.Scheduler, p => p.AddAuthenticationSchemes("SchedulerOidc").RequireAuthenticatedUser()
         .RequireAssertion(ctx =>
         {

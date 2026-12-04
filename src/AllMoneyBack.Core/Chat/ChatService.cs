@@ -22,7 +22,7 @@ public class ChatOptions
 public class ChatService(
     IClaudeClient claude,
     ChatHistory history,
-    LookupService lookupService,
+    CategoryService categories,
     RecordService records,
     BudgetService budget,
     AppTime time,
@@ -39,10 +39,10 @@ public class ChatService(
             return new ChatResult("尚未設定 Claude API Key（Anthropic:ApiKey），暫時無法使用對話記帳。", []);
 
         var source = channel == ChannelLine ? RecordSources.Line : RecordSources.WebChat;
-        var lookups = await lookupService.SnapshotAsync(ct);
-        var system = ChatTools.SystemPrompt(time.Today, lookups);
-        var tools = ChatTools.Build(lookups);
-        var executor = new ChatToolExecutor(user.Id, source, lookups, records, budget);
+        var tree = await categories.SnapshotAsync(ct);
+        var system = ChatTools.SystemPrompt(time.Today, tree);
+        var tools = ChatTools.Build(tree);
+        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget);
 
         var past = await history.LoadAsync(user.Id, channel, ct);
         var newMessages = new List<StoredMessage> { new("user", JsonValue.Create(userText)!, "turn") };

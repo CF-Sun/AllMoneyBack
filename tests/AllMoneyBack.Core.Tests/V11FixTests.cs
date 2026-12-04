@@ -113,7 +113,7 @@ public class V11FixTests : QaBase
     {
         for (var i = 0; i < 60; i++) await AddAsync(User, 10);
         await AddAsync(User, 500, TxnType.Income);
-        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Lookups.SnapshotAsync(), S.Records, S.Budget);
+        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Categories.SnapshotAsync(), S.Records, S.Budget);
         var json = JsonNode.Parse((await exec.RunAsync("query_records", new JsonObject())).Content)!;
         var small = JsonNode.Parse((await exec.RunAsync("query_records", new JsonObject { ["type"] = "income", ["limit"] = 5 })).Content)!;
         Assert.Multiple(() =>
@@ -129,36 +129,38 @@ public class V11FixTests : QaBase
         });
     }
 
-    // ===== R-07 / D16：改類型時回傳 adjusted =====
+    // ===== R-07 / D16 → D25：改形式時回傳 adjusted =====
 
     [Test]
-    public async Task R07_ChatChangeType_NoSameNameCategory_BecomesUncategorized_AndReportsAdjusted()
+    public async Task D25_ChatChangeType_NoSameNameMain_UsesDefaultMain_ClearsSub_AndReportsAdjusted()
     {
-        await S.Lookups.CreateAsync(Admin.Id, LookupKind.Category, TxnType.Expense, "伙食");
-        await S.Lookups.CreateAsync(Admin.Id, LookupKind.Method, TxnType.Income, "匯款");
-        var incomeIds = (await S.Lookups.ListAsync(LookupKind.Method, TxnType.Income, true)).Select(x => x.Id).ToList();
-        var huikuan = incomeIds.Last();
-        await S.Lookups.ReorderAsync(Admin.Id, LookupKind.Method, TxnType.Income, [huikuan, .. incomeIds.Where(x => x != huikuan)]);
-        var rec = await AddAsync(User, 100, category: "伙食");
+        var food = await S.Categories.CreateMainAsync(Admin.Id, TxnType.Expense, "伙食");
+        await S.Categories.CreateSubAsync(Admin.Id, food.Id, "早餐");
+        var huikuan = await S.Categories.CreateMainAsync(Admin.Id, TxnType.Income, "匯款");
+        var incomeIds = (await S.Categories.TreeAsync(TxnType.Income, true)).Select(x => x.Id).ToList();
+        await S.Categories.ReorderMainsAsync(Admin.Id, TxnType.Income, [huikuan.Id, .. incomeIds.Where(x => x != huikuan.Id)]);
+        var rec = await AddAsync(User, 100, main: "伙食", sub: "早餐");
 
-        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Lookups.SnapshotAsync(), S.Records, S.Budget);
+        var exec = new ChatToolExecutor(User.Id, RecordSources.Line, await S.Categories.SnapshotAsync(), S.Records, S.Budget);
         var res = JsonNode.Parse((await exec.RunAsync("update_record", new JsonObject { ["id"] = rec.Id.ToString(), ["type"] = "income" })).Content)!;
         var sameName = JsonNode.Parse((await exec.RunAsync("update_record", new JsonObject
         {
-            ["id"] = (await AddAsync(User, 1, category: "泌乳")).Id.ToString(),
+            ["id"] = (await AddAsync(User, 1, sub: "泌乳")).Id.ToString(),
             ["type"] = "income",
-            ["method"] = "現金",
         })).Content)!;
 
         Assert.Multiple(() =>
         {
-            Assert.That(res["after"]!["category"], Is.Null);
-            Assert.That(res["adjusted"]!["category"]!["from"]!.GetValue<string>(), Is.EqualTo("伙食"));
-            Assert.That(res["adjusted"]!["category"]!["to"]!.GetValue<string>(), Is.EqualTo("未分類"));
-            Assert.That(res["adjusted"]!["method"]!["from"]!.GetValue<string>(), Is.EqualTo("現金"));
-            Assert.That(res["adjusted"]!["method"]!["to"]!.GetValue<string>(), Is.EqualTo("匯款"));
-            Assert.That(sameName["adjusted"], Is.Null, "同名分類、指定方式時沒有自動調整");
-            Assert.That(ChatTools.SystemPrompt(new DateOnly(2026, 12, 1), new LookupSnapshot([], [])), Does.Contain("adjusted").And.Contain("truncated"));
+            Assert.That(res["after"]!["main_category"]!.GetValue<string>(), Is.EqualTo("匯款"));
+            Assert.That(res["after"]!["sub_category"], Is.Null);
+            Assert.That(res["adjusted"]!["mainCategory"]!["from"]!.GetValue<string>(), Is.EqualTo("伙食"));
+            Assert.That(res["adjusted"]!["mainCategory"]!["to"]!.GetValue<string>(), Is.EqualTo("匯款"));
+            Assert.That(res["adjusted"]!["subCategory"]!["from"]!.GetValue<string>(), Is.EqualTo("早餐"));
+            Assert.That(res["adjusted"]!["subCategory"]!["to"]!.GetValue<string>(), Is.EqualTo("未選子分類"));
+            Assert.That(sameName["after"]!["main_category"]!.GetValue<string>(), Is.EqualTo("現金"));
+            Assert.That(sameName["after"]!["sub_category"]!.GetValue<string>(), Is.EqualTo("泌乳"));
+            Assert.That(sameName["adjusted"], Is.Null, "新形式有同名主分類與子分類時沒有自動調整");
+            Assert.That(ChatTools.SystemPrompt(new DateOnly(2026, 12, 1), new CategoryTree([])), Does.Contain("adjusted").And.Contain("truncated"));
         });
     }
 
@@ -173,12 +175,12 @@ public class V11FixTests : QaBase
     [TestCase("現\uFEFF金")]
     [TestCase("現\u0007金")]
     public void R09_LookupName_RejectsControlAndFormatChars(string name)
-        => Assert.That(() => LookupService.NormalizeName(name),
+        => Assert.That(() => CategoryService.NormalizeName(name),
             Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.ValidationFailed));
 
     [TestCase("  信用卡 😀 ", "信用卡 😀")]
     [TestCase("Line Pay", "Line Pay")]
-    public void R09_LookupName_AllowsNormalText(string name, string expected) => Assert.That(LookupService.NormalizeName(name), Is.EqualTo(expected));
+    public void R09_LookupName_AllowsNormalText(string name, string expected) => Assert.That(CategoryService.NormalizeName(name), Is.EqualTo(expected));
 
     // ===== BUG-16：只有 23505 才是名稱重複 =====
 
@@ -194,15 +196,15 @@ public class V11FixTests : QaBase
         });
     }
 
-    // ===== BUG-08：刪除方式也要鎖 =====
+    // ===== BUG-08：刪除主分類也要鎖 =====
 
     [Test]
-    public async Task BUG08_ConcurrentDisableAndDelete_KeepsOneActiveMethod()
+    public async Task BUG08_ConcurrentDisableAndDelete_KeepsOneActiveMainCategory()
     {
-        var extra = await S.Lookups.CreateAsync(Admin.Id, LookupKind.Method, TxnType.Expense, "暫時");
-        var cash = await S.MethodIdAsync(TxnType.Expense, "現金");
-        var transfer = await S.MethodIdAsync(TxnType.Expense, "轉帳");
-        await S.Lookups.SetActiveAsync(Admin.Id, LookupKind.Method, transfer, false);
+        var extra = await S.Categories.CreateMainAsync(Admin.Id, TxnType.Expense, "暫時");
+        var cash = await S.MainIdAsync(TxnType.Expense, "現金");
+        var transfer = await S.MainIdAsync(TxnType.Expense, "轉帳");
+        await S.Categories.SetMainActiveAsync(Admin.Id, transfer, false);
         await using var a = new Services(Tdb);
         await using var b = new Services(Tdb);
         static async Task Try(Func<Task> f)
@@ -211,9 +213,9 @@ public class V11FixTests : QaBase
         }
 
         await Task.WhenAll(
-            Try(() => a.Lookups.SetActiveAsync(Admin.Id, LookupKind.Method, cash, false)),
-            Try(() => b.Lookups.DeleteAsync(Admin.Id, LookupKind.Method, extra.Id)));
-        Assert.That((await S.Lookups.ListAsync(LookupKind.Method, TxnType.Expense, false)).Count, Is.GreaterThanOrEqualTo(1));
+            Try(() => a.Categories.SetMainActiveAsync(Admin.Id, cash, false)),
+            Try(() => b.Categories.DeleteMainAsync(Admin.Id, extra.Id)));
+        Assert.That((await S.Categories.TreeAsync(TxnType.Expense, false)).Count, Is.GreaterThanOrEqualTo(1));
     }
 
     // ===== R-02 / BUG-09：12 分鐘接手 =====
@@ -279,8 +281,8 @@ public class V11FixTests : QaBase
     public async Task Idempotency_SameKeyTwice_OneRow_SecondIsReplay_DifferentUserIndependent()
     {
         var key = Guid.NewGuid();
-        var methodId = await S.MethodIdAsync(TxnType.Expense, "現金");
-        var input = new RecordCreate { Amount = 5, MethodId = methodId, ClientRequestId = key };
+        var mainId = await S.MainIdAsync(TxnType.Expense, "現金");
+        var input = new RecordCreate { Amount = 5, MainCategoryId = mainId, ClientRequestId = key };
         var (first, r1) = await S.Records.CreateWithReplayAsync(User.Id, input, RecordSources.WebForm);
         var (second, r2) = await S.Records.CreateWithReplayAsync(User.Id, input with { Amount = 6 }, RecordSources.WebForm);
         var (other, r3) = await S.Records.CreateWithReplayAsync(Admin.Id, input, RecordSources.WebForm);

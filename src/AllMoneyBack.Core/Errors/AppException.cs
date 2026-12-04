@@ -10,7 +10,8 @@ public static class ErrorCodes
     public const string NotFound = "NOT_FOUND";
     public const string ValidationFailed = "VALIDATION_FAILED";
     public const string LookupInactiveOrTypeMismatch = "LOOKUP_INACTIVE_OR_TYPE_MISMATCH";
-    public const string LastActiveMethod = "LAST_ACTIVE_METHOD";
+    public const string LastActiveMainCategory = "LAST_ACTIVE_MAIN_CATEGORY"; // [調整] 取代 LAST_ACTIVE_METHOD
+    public const string SubcategoryMismatch = "SUBCATEGORY_MISMATCH"; // [新增]
     public const string CannotChangeSelf = "CANNOT_CHANGE_SELF";
     public const string DuplicateName = "DUPLICATE_NAME";
     public const string LookupInUse = "LOOKUP_IN_USE";
@@ -30,13 +31,15 @@ public class AppException(string code, int httpStatus, string message, IReadOnly
 
     public static AppException NotFound(string message = "找不到該筆紀錄") => new(ErrorCodes.NotFound, 404, message);
     public static AppException NotOwner() => new(ErrorCodes.NotOwner, 403, "只能修改或刪除自己的紀錄");
-    public static AppException Forbidden() => new(ErrorCodes.Forbidden, 403, "需要主管理員權限");
+    public static AppException Forbidden() => new(ErrorCodes.Forbidden, 403, "你沒有此功能的權限");
 
     public static AppException Validation(string message, IReadOnlyDictionary<string, string>? errors = null)
         => new(ErrorCodes.ValidationFailed, 400, message, errors);
 
-    public static AppException LookupInvalid(string message = "方式或分類已停用，或與收支類型不符")
+    public static AppException LookupInvalid(string message = "主分類或子分類已停用，或與形式不符")
         => new(ErrorCodes.LookupInactiveOrTypeMismatch, 422, message);
+
+    public static AppException SubcategoryMismatch() => new(ErrorCodes.SubcategoryMismatch, 422, "子分類不屬於所選的主分類");
 
     public static AppException Concurrency() => new(ErrorCodes.ConcurrencyConflict, 409, "資料已被其他人修改，請重新整理後再試");
 }

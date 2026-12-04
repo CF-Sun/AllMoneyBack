@@ -1,7 +1,8 @@
 @model AppUser
 @{
     var tokens = Antiforgery.GetAndStoreTokens(Context);
-    var isAdmin = Model.Role == UserRole.Admin;
+    var isOwner = Model.Role == UserRole.Owner;
+    var canManageCategories = Model.CanManageCategories;
 }
 <div class="mx-auto max-w-lg space-y-5 md:mx-0">
     <h1 class="hidden text-xl font-bold md:block">設定</h1>
@@ -18,7 +19,7 @@
         }
         <div class="min-w-0 flex-1">
             <div class="truncate font-semibold">@Model.DisplayName</div>
-            <div class="text-sm text-gray-500">@(isAdmin ? "主管理員" : "一般使用者")・這裡的設定只影響你自己</div>
+            <div class="text-sm text-gray-500">@Model.Role.ToLabel()・這裡的設定只影響你自己</div>
         </div>
     </section>
 
@@ -61,21 +62,27 @@
         <p class="mt-1.5 px-2 text-xs text-gray-500">需先加入 LINE Bot 好友才收得到推播。</p>
     </section>
 
-    @if (isAdmin)
+    @if (isOwner || canManageCategories)
     {
         <section class="md:hidden">
             <h2 class="mb-1.5 px-2 text-[13px] font-semibold text-gray-500">管理</h2>
             <div class="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-surface shadow-sm">
-                <a href="/admin/users" class="flex min-h-14 items-center gap-3 px-4 hover:bg-gray-50 active:bg-gray-100">
-                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">@Icons.Svg("users", "h-[18px] w-[18px]")</span>
-                    <span class="flex-1 text-[15px]">帳號管理</span>
-                    <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
-                </a>
-                <a href="/admin/lookups" class="flex min-h-14 items-center gap-3 px-4 hover:bg-gray-50 active:bg-gray-100">
-                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700">@Icons.Svg("tag", "h-[18px] w-[18px]")</span>
-                    <span class="flex-1 text-[15px]">方式與分類</span>
-                    <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
-                </a>
+                @if (isOwner)
+                {
+                    <a href="/admin/users" class="flex min-h-14 items-center gap-3 px-4 hover:bg-gray-50 active:bg-gray-100">
+                        <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">@Icons.Svg("users", "h-[18px] w-[18px]")</span>
+                        <span class="flex-1 text-[15px]">帳號管理</span>
+                        <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
+                    </a>
+                }
+                @if (canManageCategories)
+                {
+                    <a href="/admin/categories" class="flex min-h-14 items-center gap-3 px-4 hover:bg-gray-50 active:bg-gray-100">
+                        <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700">@Icons.Svg("tag", "h-[18px] w-[18px]")</span>
+                        <span class="flex-1 text-[15px]">分類維護</span>
+                        <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
+                    </a>
+                }
             </div>
         </section>
     }

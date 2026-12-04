@@ -71,8 +71,8 @@ public class PureLogicTests
     [Test]
     public void CsvHeader_UsesNewWording()
     {
-        Assert.That(ReportService.CsvHeader, Does.Contain("方式"));
-        Assert.That(string.Join(",", ReportService.CsvHeader), Does.Not.Contain("付款方式"));
+        Assert.That(ReportService.CsvHeader, Is.EqualTo(new[] { "日期", "形式", "金額", "主分類", "子分類", "備註", "記錄人", "來源", "建立時間" }));
+        Assert.That(string.Join(",", ReportService.CsvHeader), Does.Not.Contain("方式").And.Not.Contain("類型"));
         Assert.That(ReportService.CsvHeader, Does.Contain("記錄人"));
     }
 
@@ -95,33 +95,36 @@ public class PureLogicTests
     }
 
     [Test]
-    public void BuildCategoryStats_MergesSameNameAcrossTypes_AndAppendsUncategorized()
+    public void BuildSubCategoryStats_OrdersByMainThenSub_NoSubLast()
     {
-        var cats = new List<TxnCategory>
+        var mains = new Dictionary<int, MainCategory>
         {
-            new() { Id = 1, TxnType = TxnType.Expense, Name = "泌乳", SortOrder = 10, IsActive = true },
-            new() { Id = 2, TxnType = TxnType.Expense, Name = "臨托", SortOrder = 20, IsActive = true },
-            new() { Id = 3, TxnType = TxnType.Income, Name = "泌乳", SortOrder = 10, IsActive = true },
-            new() { Id = 4, TxnType = TxnType.Income, Name = "舊分類", SortOrder = 30, IsActive = false },
+            [1] = new() { Id = 1, TxnType = TxnType.Expense, Name = "餐飲", SortOrder = 10, IsActive = true },
+            [2] = new() { Id = 2, TxnType = TxnType.Expense, Name = "交通", SortOrder = 20, IsActive = false },
+            [3] = new() { Id = 3, TxnType = TxnType.Income, Name = "薪資", SortOrder = 10, IsActive = true },
         };
-        var stats = ReportService.BuildCategoryStats(cats,
+        var subs = new Dictionary<int, SubCategory>
+        {
+            [10] = new() { Id = 10, MainCategoryId = 1, Name = "早餐", SortOrder = 10, IsActive = true },
+            [11] = new() { Id = 11, MainCategoryId = 1, Name = "午餐", SortOrder = 20, IsActive = true },
+            [20] = new() { Id = 20, MainCategoryId = 2, Name = "捷運", SortOrder = 10, IsActive = true },
+        };
+        var stats = ReportService.BuildSubCategoryStats(mains, subs,
         [
-            (1, TxnType.Expense, 100, 1),
-            (3, TxnType.Income, 300, 2),
-            (4, TxnType.Income, 50, 1),
-            (null, TxnType.Expense, 7, 1),
+            (TxnType.Income, 3, null, 3000, 1),
+            (TxnType.Expense, 1, null, 7, 1),
+            (TxnType.Expense, 1, 11, 120, 2),
+            (TxnType.Expense, 2, 20, 30, 1),
+            (TxnType.Expense, 1, 10, 50, 1),
         ]);
 
-        Assert.That(stats.Select(s => s.Name), Is.EqualTo(new[] { "泌乳", "臨托", "舊分類", "未分類" }));
-        var milk = stats[0];
         Assert.Multiple(() =>
         {
-            Assert.That(milk.Expense, Is.EqualTo(100));
-            Assert.That(milk.Income, Is.EqualTo(300));
-            Assert.That(milk.Count, Is.EqualTo(3));
-            Assert.That(stats[1].Count, Is.EqualTo(0), "無資料的啟用分類仍列出");
-            Assert.That(stats[^1].CategoryId, Is.Null);
-            Assert.That(stats[^1].Expense, Is.EqualTo(7));
+            Assert.That(stats.Select(x => $"{x.MainName}/{x.SubName}"),
+                Is.EqualTo(new[] { "餐飲/早餐", "餐飲/午餐", $"餐飲/{ReportService.NoSubCategory}", "交通/捷運", $"薪資/{ReportService.NoSubCategory}" }));
+            Assert.That(stats[2].SubCategoryId, Is.Null);
+            Assert.That(stats[3].IsActive, Is.False, "主分類停用 → 子分類不可選");
+            Assert.That(stats[4].Type, Is.EqualTo("income"));
         });
     }
 
@@ -156,14 +159,14 @@ public class PureLogicTests
     [TestCase("  現金 ", "現金")]
     [TestCase("123456789012345678901234567890", "123456789012345678901234567890")]
     public void NormalizeName_TrimsAndAccepts(string input, string expected)
-        => Assert.That(LookupService.NormalizeName(input), Is.EqualTo(expected));
+        => Assert.That(CategoryService.NormalizeName(input), Is.EqualTo(expected));
 
     [TestCase("")]
     [TestCase("   ")]
     [TestCase("1234567890123456789012345678901")]
     public void NormalizeName_RejectsBlankOrTooLong(string input)
     {
-        var ex = Assert.Throws<AppException>(() => LookupService.NormalizeName(input));
+        var ex = Assert.Throws<AppException>(() => CategoryService.NormalizeName(input));
         Assert.That(ex!.Code, Is.EqualTo(ErrorCodes.ValidationFailed));
     }
 
@@ -180,9 +183,9 @@ public class PureLogicTests
     }
 
     [Test]
-    public void FlexCard_UsesMethodWording()
+    public void FlexCard_UsesCategoryWording()
     {
-        var dto = new RecordDto(Guid.NewGuid(), "2026-12-01", 120, "expense", new LookupRef(1, "現金", true), new LookupRef(2, "臨托", true),
+        var dto = new RecordDto(Guid.NewGuid(), "2026-12-01", 120, "expense", new CategoryRef(1, "餐飲", true), new CategoryRef(2, "午餐", true),
             "午餐", "line", new OwnerRef(1, "A", true), true, "1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null);
         var json = FlexBuilder.RecordCard("已記帳 ✅", dto).ToJsonString(new System.Text.Json.JsonSerializerOptions
         {
@@ -190,51 +193,61 @@ public class PureLogicTests
         });
         Assert.Multiple(() =>
         {
-            Assert.That(json, Does.Contain("\"方式\""));
-            Assert.That(json, Does.Not.Contain("付款"));
+            Assert.That(json, Does.Contain("\"主分類\"").And.Contain("\"子分類\"").And.Contain("\"形式\""));
+            Assert.That(json, Does.Not.Contain("方式").And.Not.Contain("付款"));
             Assert.That(json, Does.Contain("-$120"));
         });
     }
 
     [Test]
-    public void DailyText_UsesMethodNames()
+    public void DailyText_ShowsMainAndSubCategory()
     {
         var rows = new List<LedgerRecord>
         {
-            new() { Amount = 120, TxnType = TxnType.Expense, Note = "午餐", Method = new TxnMethod { Name = "悠遊卡" } },
-            new() { Amount = 2000, TxnType = TxnType.Income, Category = new TxnCategory { Name = "臨托" }, Method = new TxnMethod { Name = "轉帳" } },
+            new() { Amount = 120, TxnType = TxnType.Expense, Note = "午餐", MainCategory = new MainCategory { Name = "餐飲" }, SubCategory = new SubCategory { Name = "早餐" } },
+            new() { Amount = 2000, TxnType = TxnType.Income, MainCategory = new MainCategory { Name = "服務收入" } },
         };
         var text = PushJobs.DailyText(new DateOnly(2026, 12, 1), rows);
         Assert.Multiple(() =>
         {
             Assert.That(text, Does.StartWith("📋 2026-12-01 今日摘要\n支出 $120，收入 $2,000，共 2 筆"));
-            Assert.That(text, Does.Contain("（悠遊卡）"));
-            Assert.That(text, Does.Contain("[臨托]"));
+            Assert.That(text, Does.Contain("• -$120 午餐（餐飲／早餐）"));
+            Assert.That(text, Does.Contain("• +$2,000 無備註（服務收入）"));
         });
         Assert.That(PushJobs.DailyText(new DateOnly(2026, 12, 1), []), Does.Contain("今日沒有任何記帳紀錄"));
     }
 
+    private static CategoryTree SampleTree() => new(
+    [
+        new MainCategoryDto(1, "expense", "餐飲", 10, true, [new SubCategoryDto(11, "早餐", 10, true), new SubCategoryDto(12, "宵夜", 20, false)]),
+        new MainCategoryDto(2, "expense", "交通", 20, false, [new SubCategoryDto(21, "捷運", 10, true)]),
+        new MainCategoryDto(3, "expense", "醫療", 30, true, []),
+        new MainCategoryDto(4, "income", "薪資", 10, true, []),
+    ]);
+
     [Test]
-    public void ChatTools_UseActiveLookups_AndHaveNoOwnerField()
+    public void ChatTools_UseActiveCategories_AndHaveNoOwnerField()
     {
-        var snapshot = new LookupSnapshot(
-            [
-                new LookupDto(1, "expense", "現金", 10, true), new LookupDto(2, "expense", "轉帳", 20, false),
-                new LookupDto(3, "income", "現金", 10, true), new LookupDto(5, "expense", "悠遊卡", 30, true),
-            ],
-            [new LookupDto(1, "expense", "泌乳", 10, true), new LookupDto(2, "income", "臨托", 10, true)]);
-        var tools = ChatTools.Build(snapshot);
+        var tree = SampleTree();
+        var tools = ChatTools.Build(tree);
         var add = tools.OfType<JsonObject>().Single(t => t["name"]!.GetValue<string>() == "add_record");
-        var methodEnum = add["input_schema"]!["properties"]!["method"]!["enum"]!.AsArray().Select(x => x!.GetValue<string>()).ToList();
+        var props = add["input_schema"]!["properties"]!;
+        List<string> Enum(string key) => props[key]!["enum"]!.AsArray().Select(x => x!.GetValue<string>()).ToList();
         var json = tools.ToJsonString();
-        var prompt = ChatTools.SystemPrompt(new DateOnly(2026, 12, 1), snapshot);
+        var prompt = ChatTools.SystemPrompt(new DateOnly(2026, 12, 1), tree);
 
         Assert.Multiple(() =>
         {
-            Assert.That(methodEnum, Is.EquivalentTo(new[] { "現金", "悠遊卡" }), "停用的「轉帳」不列入");
+            Assert.That(Enum("main_category"), Is.EquivalentTo(new[] { "餐飲", "醫療", "薪資" }), "停用的「交通」不列入");
+            Assert.That(Enum("sub_category"), Is.EquivalentTo(new[] { "早餐" }), "停用的子分類、停用主分類底下的子分類不列入");
+            Assert.That(props["method"], Is.Null);
             Assert.That(json, Does.Not.Contain("owner").And.Not.Contain("userId").And.Not.Contain("user_id"));
-            Assert.That(prompt, Does.Contain("支出的方式：現金、悠遊卡"));
-            Assert.That(prompt, Does.Not.Contain("付款方式"));
+            Assert.That(prompt, Does.Contain("- 餐飲：早餐"));
+            Assert.That(prompt, Does.Contain("- 醫療（無子分類）"));
+            Assert.That(prompt, Does.Not.Contain("交通").And.Not.Contain("宵夜"));
+            Assert.That(prompt, Does.Contain("支出：餐飲；收入：薪資"), "Q1：預設主分類為排序第一個");
+            Assert.That(prompt, Does.Contain("主分類預設為X"));
+            Assert.That(prompt, Does.Not.Contain("方式"));
             Assert.That(prompt, Does.Contain("2026-12-01"));
         });
     }

@@ -4,11 +4,14 @@
     var pageKey = ViewData["Page"] as string ?? "";
     var title = ViewData["Title"] as string ?? "";
     var tokens = Antiforgery.GetAndStoreTokens(Context);
-    var isAdmin = Model?.Role == UserRole.Admin;
-    var isAdminPage = pageKey is "AdminUsers" or "AdminLookups";
-    // 底部導覽列（手機）：只放 4 個主要頁面；管理頁從「設定」進入
+    var isOwner = Model?.Role == UserRole.Owner;
+    var canManageCategories = Model?.CanManageCategories == true;
+    var role = Model?.Role.ToApi() ?? "user";
+    var isAdminPage = pageKey is "AdminUsers" or "AdminCategories";
+    // 底部導覽列（手機）：5 個主要頁面（US-16）；管理頁從「設定」進入
     var tabs = new List<(string Href, string Label, string Key, string Icon)>
     {
+        ("/", "首頁", "Dashboard", "home"),
         ("/records", "紀錄", "Records", "receipt"),
         ("/reports", "報表", "Reports", "chart"),
         ("/trash", "垃圾桶", "Trash", "trash"),
@@ -17,16 +20,14 @@
     // 上方導覽（桌機）
     var links = new List<(string Href, string Label, string Key)>
     {
+        ("/", "首頁", "Dashboard"),
         ("/records", "帳務紀錄", "Records"),
         ("/reports", "報表", "Reports"),
         ("/trash", "垃圾桶", "Trash"),
         ("/settings", "設定", "Settings"),
     };
-    if (isAdmin)
-    {
-        links.Add(("/admin/users", "帳號管理", "AdminUsers"));
-        links.Add(("/admin/lookups", "方式與分類", "AdminLookups"));
-    }
+    if (isOwner) links.Add(("/admin/users", "帳號管理", "AdminUsers"));
+    if (canManageCategories) links.Add(("/admin/categories", "分類維護", "AdminCategories"));
 }
 <!DOCTYPE html>
 <html lang="zh-Hant-TW">
@@ -35,7 +36,7 @@
     <meta name="csrf-token" content="@tokens.RequestToken" />
     <title>@title - AllMoneyBack 記帳</title>
 </head>
-<body class="min-h-dvh bg-canvas text-gray-900 antialiased" data-page="@pageKey" data-me="@Model?.Id" data-admin="@(isAdmin ? "1" : "0")" data-today="@AllMoneyBack.Core.Time.DateRange.Fmt(Time.Today)">
+<body class="min-h-dvh bg-canvas text-gray-900 antialiased" data-page="@pageKey" data-me="@Model?.Id" data-role="@role" data-today="@AllMoneyBack.Core.Time.DateRange.Fmt(Time.Today)">
     <header class="app-bar no-print sticky top-0 z-40 border-b border-gray-200/70 bg-surface/85 backdrop-blur-md">
         <div class="mx-auto flex h-14 max-w-5xl items-center gap-1 px-2 md:px-4">
             @if (isAdminPage)
@@ -44,13 +45,13 @@
             }
             else
             {
-                <a href="/records" class="flex h-11 w-11 items-center justify-center md:hidden" aria-label="AllMoneyBack 首頁">
+                <a href="/" class="flex h-11 w-11 items-center justify-center md:hidden" aria-label="AllMoneyBack 首頁">
                     <img src="/icon.svg" alt="" width="30" height="30" class="h-[30px] w-[30px] rounded-lg" />
                 </a>
             }
             <h1 class="flex-1 truncate text-[17px] font-semibold md:hidden">@title</h1>
 
-            <a href="/records" class="mr-3 hidden items-center gap-2 text-lg font-bold text-green-600 md:flex">
+            <a href="/" class="mr-3 hidden items-center gap-2 text-lg font-bold text-green-600 md:flex">
                 <img src="/icon.svg" alt="" width="28" height="28" class="h-7 w-7 rounded-lg" /><span>AllMoneyBack</span>
             </a>
             <nav class="hidden flex-1 gap-1 md:flex" aria-label="主要導覽">
@@ -75,7 +76,7 @@
     </main>
 
     <nav class="tab-bar no-print fixed inset-x-0 bottom-0 z-40 border-t border-gray-200/70 bg-surface/90 backdrop-blur-md md:hidden" aria-label="主要導覽">
-        <div class="mx-auto grid max-w-md grid-cols-4">
+        <div class="mx-auto grid max-w-lg grid-cols-5">
             @foreach (var t in tabs)
             {
                 var on = t.Key == pageKey || (t.Key == "Settings" && isAdminPage);

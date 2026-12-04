@@ -20,7 +20,7 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
         var sent = 0;
         foreach (var u in users)
         {
-            var rows = await db.Records.AsNoTracking().Include(r => r.Method).Include(r => r.Category)
+            var rows = await db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory)
                 .Where(r => r.OwnerUserId == u.Id && r.DeletedAt == null && r.RecordDate == today)
                 .OrderBy(r => r.CreatedAt).ToListAsync(ct);
             if (await line.PushTextAsync(u.LineUserId, DailyText(today, rows), ct)) sent++;
@@ -42,8 +42,9 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
         foreach (var r in rows.Take(10))
         {
             var sign = r.TxnType == TxnType.Income ? "+" : "-";
-            var cat = r.Category is null ? "" : $"[{r.Category.Name}] ";
-            sb.Append($"\n• {sign}{FlexBuilder.Money(r.Amount)} {cat}{r.Note ?? "（無備註）"}（{r.Method?.Name}）");
+            // T8：• -$120 午餐（餐飲／早餐）；沒有子分類時（餐飲）
+            var cat = r.SubCategory is null ? r.MainCategory?.Name : $"{r.MainCategory?.Name}／{r.SubCategory.Name}";
+            sb.Append($"\n• {sign}{FlexBuilder.Money(r.Amount)} {r.Note ?? "無備註"}（{cat}）");
         }
 
         if (rows.Count > 10) sb.Append($"\n…等共 {rows.Count} 筆");
@@ -77,10 +78,9 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
         sb.Append($"總收入 {FlexBuilder.Money(r.TotalIncome)}\n");
         sb.Append($"淨額 {(r.Net >= 0 ? "+" : "-")}{FlexBuilder.Money(Math.Abs(r.Net))}\n");
         sb.Append($"日均支出 {FlexBuilder.Money(r.DailyAvgExpense)}，共 {r.Count} 筆");
-        if (r.ByMethod.Count > 0)
-            sb.Append('\n').Append(string.Join(" / ", r.ByMethod.Select(m => $"{m.Name} {FlexBuilder.Money(m.Amount)}")));
-        foreach (var c in r.ByCategory.Where(c => c.Count > 0))
-            sb.Append($"\n{c.Name}：支出 {FlexBuilder.Money(c.Expense)} / 收入 {FlexBuilder.Money(c.Income)}（{c.Count} 筆）");
+        // T8：主分類支出前 5 名
+        if (r.ByMainCategory.Count > 0)
+            sb.Append("\n主分類支出：").Append(string.Join(" / ", r.ByMainCategory.Take(5).Select(m => $"{m.Name} {FlexBuilder.Money(m.Amount)}")));
         return sb.ToString();
     }
 }
