@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call: # 由 deploy.yml 重用
 
 jobs:
   test:
