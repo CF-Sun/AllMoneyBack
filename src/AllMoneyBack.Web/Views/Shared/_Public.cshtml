@@ -1,0 +1,32 @@
+@* [新增] 公開長文版型（隱私權政策與刪除帳號 SA 5.4 P4、P5）：與 _Bare 相同的 head（含暗色模式），內容靠上可捲動；不載入任何追蹤或第三方腳本 *@
+@{
+    var signedIn = Context.User.Identity?.IsAuthenticated == true;
+}
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+    <partial name="_Head" />
+    <title>@ViewData["Title"] - AllMoneyBack 記帳</title>
+</head>
+<body class="min-h-dvh bg-canvas text-gray-900 antialiased">
+    <header class="sticky top-0 z-40 border-b border-gray-200/70 bg-surface/85 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div class="mx-auto flex h-14 max-w-2xl items-center justify-between gap-3 px-4">
+            <a href="/privacy" class="flex items-center gap-2 font-bold">
+                <img src="/icon.svg" alt="" width="28" height="28" class="h-7 w-7 rounded-lg" />
+                <span>AllMoneyBack 記帳</span>
+            </a>
+            @if (signedIn)
+            {
+                <a href="/" class="pressable rounded-full bg-gray-100 px-4 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-200">回到 App</a>
+            }
+            else
+            {
+                <a href="/auth/login" class="pressable rounded-full bg-[#06C755] px-4 py-1.5 text-sm font-semibold text-white hover:opacity-90">用 LINE 登入</a>
+            }
+        </div>
+    </header>
+    <main class="policy mx-auto max-w-2xl px-4 pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] text-[15px] leading-[1.7] md:text-base">
+        @RenderBody()
+    </main>
+</body>
+</html>

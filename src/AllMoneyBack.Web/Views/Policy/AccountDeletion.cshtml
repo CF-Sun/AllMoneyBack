@@ -1,0 +1,41 @@
+@model PolicyModel
+@{
+    Layout = "_Public";
+    ViewData["Title"] = "刪除帳號說明";
+    var op = Model.Operator;
+}
+@* [新增] 刪除帳號說明（US-39-1、39-3；內文依 SA 附錄 B）。Play Console「刪除帳號網址」填這一頁（D56） *@
+<h1>刪除 AllMoneyBack 記帳帳號</h1>
+<p class="meta">App 名稱：AllMoneyBack 記帳　開發者：@op.NameOrPlaceholder</p>
+
+<a href="/auth/login?returnUrl=%2Faccount%2Fdelete" class="pressable my-5 flex h-12 w-full items-center justify-center rounded-xl bg-red-600 font-semibold text-white no-underline hover:bg-red-700 sm:w-72">登入並刪除帳號</a>
+
+<h2>怎麼刪除</h2>
+<ul>
+    <li><strong>在 App 或網站裡</strong>：登入後到「設定」→ 最下面「刪除帳號」→ 確認要刪除的內容 → 輸入「刪除」→ 按「永久刪除」。帳號還在等待開通、未獲同意或已停用時，在等待畫面下方也有「刪除帳號」。</li>
+    <li><strong>沒有安裝 App</strong>：用電腦或手機瀏覽器按上面的「登入並刪除帳號」，用 LINE 登入後照畫面操作。</li>
+    <li><strong>無法登入 LINE</strong>：寄信到 @if (op.HasEmail) { <a href="mailto:@op.Email.Trim()">@op.Email.Trim()</a> } else { @OperatorOptions.NotSet }，寫明你在本服務的 LINE 顯示名稱與大約開始使用的時間。我們確認後於 30 天內刪除並回信。</li>
+    <li>主管理員無法自行刪除帳號，須先移轉主管理員。</li>
+</ul>
+
+<h2>會刪除的資料（立即、永久，無法復原）</h2>
+<p>你的所有記帳紀錄（含垃圾桶）、帳戶、月預算與推播設定、對話記帳的對話內容、LINE 綁定與顯示名稱、大頭貼。刪除後，其他使用者在列表、報表與「全部人合計」中都不會再看到或計入你的資料。</p>
+
+<h2>保留的資料</h2>
+<div class="table-wrap">
+<table>
+    <thead><tr><th>資料</th><th>保留多久</th><th>原因</th></tr></thead>
+    <tbody>
+        <tr><td>一筆刪除紀錄：內部編號、刪除時間、刪除了幾筆資料</td><td>持續保存</td><td>證明已依要求刪除；不含你的名稱、LINE 識別碼、記帳內容</td></tr>
+        <tr><td>你以管理員身分維護分類的操作紀錄</td><td>持續保存，但移除你的身分與 IP</td><td>系統稽核</td></tr>
+        <tr><td>備份中的資料</td><td>最長約 35 天後自然消失</td><td>備份無法個別修改</td></tr>
+        <tr><td>系統記錄（只有內部編號）</td><td>30 天</td><td>系統維運</td></tr>
+    </tbody>
+</table>
+</div>
+
+<h2>LINE 那一邊</h2>
+<p>刪除帳號不會影響你的 LINE 帳號。若要解除 LINE 對本服務的授權，請到 LINE 的「設定」中找到已連動的應用程式並解除；若不想再收到 AllMoneyBack 官方帳號的訊息，可以將它封鎖。與 Bot 的聊天記錄存在你的 LINE 裡，請自行刪除。</p>
+<p>刪除後用同一個 LINE 帳號再登入，會成為全新的使用者，需要重新等待開通，舊資料不會回來。</p>
+
+<partial name="_OperatorFooter" model="Model" />

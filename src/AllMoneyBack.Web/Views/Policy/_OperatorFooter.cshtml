@@ -1,0 +1,7 @@
+@model PolicyModel
+<footer class="mt-10 border-t border-gray-200 pt-4 text-sm text-gray-500">
+    <p>營運者：@Model.Operator.NameOrPlaceholder</p>
+    <p>聯絡信箱：@if (Model.Operator.HasEmail) { <a href="mailto:@Model.Operator.Email.Trim()">@Model.Operator.Email.Trim()</a> } else { @OperatorOptions.NotSet }</p>
+    <p>生效日：@Model.Operator.EffectiveDateOrPlaceholder　最後更新：@Model.LastUpdated</p>
+    <p class="mt-2"><a href="/privacy">隱私權政策</a>　<a href="/privacy/account-deletion">刪除帳號說明</a></p>
+</footer>

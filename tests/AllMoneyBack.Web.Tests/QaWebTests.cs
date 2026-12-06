@@ -468,6 +468,7 @@ public class QaProductionConfigTests
 
         var dev = await c.GetAsync("/auth/dev-login?lineUserId=Uhacker&name=x");
         var login = await c.GetAsync("/auth/login");
+        var loginLine = await c.GetAsync("/auth/login/line");
         var health = await c.GetAsync("/health");
         var healthz = await c.GetAsync("/healthz");
         var records = await c.GetAsync("/records");
@@ -477,8 +478,11 @@ public class QaProductionConfigTests
         Assert.Multiple(async () =>
         {
             Assert.That(dev.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            // [調整] 隱私權政策與刪除帳號 SA 4.3／4.4：/auth/login 改成登入頁，「尚未設定」移到 /auth/login/line
             Assert.That(login.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(await login.Content.ReadAsStringAsync(), Does.Contain("尚未設定"));
+            Assert.That(await login.Content.ReadAsStringAsync(), Does.Contain("用 LINE 登入"));
+            Assert.That(loginLine.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await loginLine.Content.ReadAsStringAsync(), Does.Contain("尚未設定"));
             Assert.That(health.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(healthz.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(records.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
