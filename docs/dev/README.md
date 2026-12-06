@@ -51,7 +51,8 @@ ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機
 | `Db__Name`／`Db__User`／`Db__Password` | 資料庫名稱（預設 `allmoneyback`）、帳號（預設 `amb_app`）、密碼 |
 | `App__BaseUrl` | 對外網址，例 `https://allmoneyback.howhan.com.tw`（LINE 登入回呼、推播連結用） |
 | `App__MigrateOnStartup` | 啟動時套用遷移，預設 `true` |
-| `Line__Login__ChannelId`／`Line__Login__ChannelSecret` | LINE Login channel；未設定時登入頁顯示「尚未設定」 |
+| `App__Operator__Name`／`App__Operator__Email`／`App__Operator__PolicyEffectiveDate` | 隱私權政策、刪除帳號說明頁顯示的營運者名稱、聯絡信箱、政策生效日（`yyyy-MM-dd`）。名稱須與 Google Play 開發者名稱一字不差。沒設定時頁面顯示「（尚未設定）」、啟動時寫 Error log，不擋啟動 |
+| `Line__Login__ChannelId`／`Line__Login__ChannelSecret` | LINE Login channel；未設定時按「用 LINE 登入」（`/auth/login/line`）會顯示「尚未設定」 |
 | `Line__Bot__ChannelSecret`／`Line__Bot__AccessToken` | Messaging API channel（webhook 簽章驗證、回覆與推播） |
 | `Anthropic__ApiKey`／`Anthropic__Model` | AI 對話記帳 |
 | `Backup__Bucket` | 每日備份匯出的 GCS bucket |
@@ -106,9 +107,18 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
   - 部署前：Cloud SQL 建隨選備份，並跑 SA 子帳戶規格 3.5 的「部署前」查詢記下每人筆數與金額；部署後跑「部署後」查詢比對，並確認 `audit_log` 有 `ACCOUNT_CONVERT`。
   - **上線後作業**：管理員到「分類維護」把主分類「現金」「轉帳」改成真正的分類（例如「泌乳」「臨托」），否則「現金」會同時是主分類與帳戶名稱（SA 子帳戶 M4、T8）。
   - 回退：先把程式回退到 V003 版映像（main `46a37bf`），在 Cloud SQL 建隨選備份後執行 `dotnet ef database update V003_CategoryTree`。使用者建的帳戶與每筆紀錄的帳戶對應留在 `zz_v004_fund_account`、`zz_v004_record_account`（只保留最近一次，V005 刪除）；重新套用 V004 會從每人一個「現金」重新開始。
+- 自行刪除帳號（V005_AccountDeletion，隱私權政策與刪除帳號 SA 3.3～3.6）：隨啟動時 Migration 執行，只改外鍵與建函式，不改資料，數秒內完成。
+  - 「誰做的」外鍵（核准者、分類建立／修改者、稽核操作者、`zz_v003_txn_category`）改成 `ON DELETE SET NULL`；刪除邏輯只在函式 `amb_delete_user(user_id, action)`。**日後新增指向 `app_user` 的表**，要同時改函式（`CREATE OR REPLACE`）與 V005 第 3 段的外鍵分類清單（新 Migration），否則刪除會被外鍵擋下、整批回滾；`UserDeletionTests.V005_EveryForeignKeyToAppUser_IsClassified` 也會失敗。
+  - 部署前：設定 `App__Operator__*`。部署後跑 SA 3.5-A（5 個 `a`＋8 個 `n`）、3.5-B；用無痕視窗開 `/privacy`、`/privacy/account-deletion` 確認營運者資料；建一個測試帳號自行刪除，再跑 3.5-C、D。上線後才把兩個網址填進 Play Console。
+  - 來信申請刪除（Q1，30 天內完成並回信）：主管理員核對 LINE 顯示名稱與大概註冊時間後，執行 [`delete-user.sql`](delete-user.sql)（`-v action=USER_DELETE_BY_REQUEST`）。
+  - 從備份還原後重做刪除（D61）：在 Cloud Logging 查還原點之後的刪除事件（JSON log 的 `Message` 含 `Account deleted userId=`，欄位 `State.UserId`），對每個編號執行 [`delete-user-by-id.sql`](delete-user-by-id.sql)（`-v action=USER_DELETE_REDO`）。只能從 30 天內的備份還原到正式環境。
+  - 回退：先把程式回退到 V004 版映像，在 Cloud SQL 建隨選備份後執行 `dotnet ef database update V004_Accounts`。已刪除的帳號不會回來；回退後網站沒有刪除帳號功能，App 不能送審。
 - Migrator（舊 SQLite 匯入）：全部紀錄掛到主管理員目前的預設帳戶（沒有就建「現金」），報告多 `DefaultAccount`，比對鍵多 `account:{帳戶名稱}`。
 
 ## 與 SA 規格的差異
+
+- 隱私權政策與刪除帳號 3.3 第 4b 段：空資料庫跑 V004 時，`ACCOUNT_CONVERT` 的 `before_data` 是 NULL、`after_data.groups` 是 JSON `null`，原文的 `jsonb_each` 會報「cannot call jsonb_each on a non-object」，刪除整批失敗。改成只處理型別是物件的欄位（`jsonb_typeof = 'object'`），其餘不動。
+- 隱私權政策與刪除帳號 4.5：刪除頁的 Model 維持 `AppUser`（讓已開通者能套 `_Layout`），刪除頁的內容放 `ViewData["Deletion"]`（`DeletionPageModel`）。
 
 - 子帳戶 3.3：`ix_record_account` 建成 `(account_id, owner_user_id)` 而非只有 `account_id`。EF 會替複合外鍵 `fk_record_account` 自動要求同欄位的索引，合併成一個可讓模型與 Migration 一致（`migrations has-pending-model-changes` 無差異），也涵蓋刪除帳戶時的外鍵檢查。
 - 子帳戶 4.2：沒帶 `accountId` 時沿用既有模型驗證，`errors` 的鍵名是 `AccountId`（與 `MainCategoryId` 等既有欄位同一套），訊息為「請選擇帳戶」。

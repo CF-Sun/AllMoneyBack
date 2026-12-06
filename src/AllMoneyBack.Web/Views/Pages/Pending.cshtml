@@ -4,7 +4,8 @@
     ViewData["Title"] = Model;
     var tokens = Antiforgery.GetAndStoreTokens(Context);
 }
-<div class="w-full max-w-sm rounded-3xl bg-surface p-8 text-center shadow-sm">
+<div class="w-full max-w-sm">
+<div class="rounded-3xl bg-surface p-8 text-center shadow-sm">
     <span class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">@Icons.Svg("hourglass", "h-8 w-8")</span>
     <h1 class="mt-4 text-xl font-bold">@Model</h1>
     <p class="mt-2 text-sm text-gray-500">開通後重新整理此頁即可使用。記得加入 LINE Bot 好友，才收得到通知。</p>
@@ -12,4 +13,11 @@
         <input type="hidden" name="__RequestVerificationToken" value="@tokens.RequestToken" />
         <button type="submit" class="h-12 w-full rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">登出</button>
     </form>
+</div>
+@* [新增] 待開通／拒絕／停用者也能刪除帳號（隱私權政策與刪除帳號 SA 2.5、D51） *@
+<nav class="mt-6 flex items-center justify-center gap-4 text-xs text-gray-500" aria-label="隱私與帳號">
+    <a href="/privacy" class="underline-offset-2 hover:underline">隱私權政策</a>
+    <span aria-hidden="true">·</span>
+    <a href="/account/delete" class="text-red-600 underline-offset-2 hover:underline">刪除帳號</a>
+</nav>
 </div>

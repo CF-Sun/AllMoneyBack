@@ -1,0 +1,52 @@
+@model AppUser
+@{
+    var d = (DeletionPageModel)ViewData["Deletion"]!;
+    // 已開通者用 _Layout（有導覽列）；待開通／拒絕／停用用 _Bare，不顯示選單或任何帳務資料（US-02）
+    Layout = d.IsActive ? "_Layout" : "_Bare";
+    var tokens = Antiforgery.GetAndStoreTokens(Context);
+    var cancelUrl = d.IsActive ? "/settings" : "/pending";
+    var s = d.Summary;
+}
+@* [新增] 刪除帳號確認頁（US-38-1、38-2，隱私權政策與刪除帳號 SA 4.5、4.6）。伺服器端表單，不靠 JavaScript（D55） *@
+<div class="@(d.IsActive ? "mx-auto max-w-lg md:mx-0" : "w-full max-w-md py-8")">
+    <div class="rounded-3xl bg-surface p-6 shadow-sm">
+        <span class="flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-red-600">@Icons.Svg("trash", "h-7 w-7")</span>
+        <h1 class="mt-4 text-xl font-bold">刪除帳號</h1>
+
+        @if (d.IsOwner)
+        {
+            <p id="owner-cannot-delete" class="mt-3 text-[15px] text-gray-700">主管理員不能刪除帳號。若要停止使用，請先把主管理員移轉給其他人。</p>
+            <a href="@cancelUrl" class="pressable mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">返回</a>
+        }
+        else
+        {
+            <p class="mt-3 text-[15px] text-gray-700">刪除帳號會<strong class="text-red-600">立即、永久</strong>刪除下列資料，無法復原：</p>
+            <ul id="deletion-summary" class="mt-3 space-y-1.5 rounded-2xl bg-gray-50 p-4 text-[15px] text-gray-800">
+                <li>記帳紀錄 <strong data-count="records">@(s!.Records + s.TrashRecords)</strong> 筆（其中垃圾桶 <span data-count="trash">@s.TrashRecords</span> 筆）</li>
+                <li>你的 <strong data-count="accounts">@s.Accounts</strong> 個帳戶（錢放在哪裡，如現金、郵局）</li>
+                <li>月預算與推播設定、預算提醒紀錄</li>
+                <li>對話記帳的對話內容（網站與 LINE）</li>
+                <li>LINE 綁定與名稱、大頭貼</li>
+            </ul>
+            <p class="mt-3 text-sm text-gray-500">刪除後，其他人的列表與報表不會再看到或計入你的資料。備份中的資料最長約 35 天後自然消失。<a href="/privacy/account-deletion" class="text-green-700 underline underline-offset-2">刪除帳號說明</a></p>
+            @if (d.IsActive)
+            {
+                <p class="mt-2 text-sm text-gray-500">需要留存紀錄的話，刪除前可以先到<a href="/reports" class="text-green-700 underline underline-offset-2">報表</a>匯出 CSV。</p>
+            }
+
+            <form method="post" action="/account/delete" class="mt-5">
+                <input type="hidden" name="__RequestVerificationToken" value="@tokens.RequestToken" />
+                <label for="confirmText" class="block text-sm font-medium text-gray-700">確認要刪除，請輸入「刪除」</label>
+                <input id="confirmText" name="confirmText" value="@d.ConfirmText" maxlength="@AllMoneyBack.Core.Services.UserDeletionService.ConfirmMaxLength" autocomplete="off" placeholder="請輸入：刪除"
+                       aria-invalid="@(d.Error is null ? "false" : "true")" aria-describedby="confirm-error"
+                       class="mt-1.5 h-12 w-full rounded-xl border @(d.Error is null ? "border-gray-300" : "border-red-500") bg-surface px-3 text-base focus:border-red-500 focus:outline-none" />
+                @if (d.Error is not null)
+                {
+                    <p id="confirm-error" class="mt-1.5 text-sm text-red-600" role="alert">@d.Error</p>
+                }
+                <button type="submit" class="pressable mt-5 h-12 w-full rounded-xl bg-red-600 font-semibold text-white hover:bg-red-700">永久刪除</button>
+            </form>
+            <a href="@cancelUrl" class="pressable mt-3 flex h-12 w-full items-center justify-center rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">取消</a>
+        }
+    </div>
+</div>

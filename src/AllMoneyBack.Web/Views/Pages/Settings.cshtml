@@ -111,6 +111,25 @@
         <p class="mt-1.5 px-2 text-xs text-gray-500">金鑰存放於 GCP Secret Manager，由系統管理者設定。</p>
     </section>
 
+    @* [新增] 隱私與帳號（隱私權政策與刪除帳號 SA 2.5）：手機與桌機都顯示，放在登出鈕上方 *@
+    <section>
+        <h2 class="mb-1.5 px-2 text-[13px] font-semibold text-gray-500">隱私與帳號</h2>
+        <div class="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-surface shadow-sm">
+            <a href="/privacy" class="flex min-h-14 items-center gap-3 px-4 hover:bg-gray-50 active:bg-gray-100">
+                <span class="flex-1 text-[15px]">隱私權政策</span>
+                <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
+            </a>
+            <a href="/privacy/account-deletion" class="flex min-h-14 items-center gap-3 px-4 hover:bg-gray-50 active:bg-gray-100">
+                <span class="flex-1 text-[15px]">刪除帳號說明</span>
+                <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
+            </a>
+            <a href="/account/delete" class="flex min-h-14 items-center gap-3 px-4 hover:bg-red-50 active:bg-red-100">
+                <span class="flex-1 text-[15px] font-medium text-red-600">刪除帳號</span>
+                <span class="text-gray-400">@Icons.Svg("chevron-right", "h-5 w-5")</span>
+            </a>
+        </div>
+    </section>
+
     @* 登出與一般設定分開，放在最下面（手機版；桌機在上方列） *@
     <form method="post" action="/auth/logout" class="md:hidden">
         <input type="hidden" name="__RequestVerificationToken" value="@tokens.RequestToken" />

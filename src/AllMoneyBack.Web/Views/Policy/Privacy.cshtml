@@ -1,0 +1,73 @@
+@model PolicyModel
+@{
+    Layout = "_Public";
+    ViewData["Title"] = "隱私權政策";
+    var op = Model.Operator;
+}
+@* [新增] 隱私權政策（US-39-1、39-2、39-5；內文依 SA 附錄 A，⚠ 項目上線前須由營運者確認）。修改內文時同步更新 PolicyController.LastUpdated（P3） *@
+<h1>AllMoneyBack 記帳 隱私權政策</h1>
+<p class="meta">生效日：@op.EffectiveDateOrPlaceholder　最後更新：@Model.LastUpdated</p>
+
+<p>@op.NameOrPlaceholder（以下稱「我們」）提供「AllMoneyBack 記帳」網站與 Android App（以下稱「本服務」）。本政策說明我們蒐集哪些個人資料、怎麼使用、交給誰處理、保存多久，以及你可以怎麼查詢與刪除。依個人資料保護法第 8 條，向你告知以下事項。</p>
+
+<h2>1. 誰負責你的資料</h2>
+<p>營運者：@op.NameOrPlaceholder。聯絡信箱：@if (op.HasEmail) { <a href="mailto:@op.Email.Trim()">@op.Email.Trim()</a> } else { @OperatorOptions.NotSet }。</p>
+
+<h2>2. 我們蒐集的資料</h2>
+<div class="table-wrap">
+<table>
+    <thead><tr><th>資料</th><th>來源</th><th>用途</th></tr></thead>
+    <tbody>
+        <tr><td>LINE 使用者識別碼、顯示名稱、大頭貼網址</td><td>你用 LINE 登入時，由 LINE 提供</td><td>辨識你的身分、在本服務中顯示你的名字</td></tr>
+        <tr><td>記帳資料：日期、金額、收入或支出、分類、帳戶、備註</td><td>你自己輸入（網站、App、對話記帳、LINE Bot）</td><td>提供記帳、報表、預算提醒</td></tr>
+        <tr><td>對話記帳的訊息內容</td><td>你在對話記帳或 LINE Bot 輸入的文字</td><td>判讀成記帳資料；保留近期對話讓下一句能接得上</td></tr>
+        <tr><td>個人設定：月預算、推播開關</td><td>你自己設定</td><td>預算提醒與每日、每月推播</td></tr>
+        <tr><td>操作紀錄：新增、修改、刪除的時間、內容與來源 IP</td><td>系統自動記錄</td><td>安全稽核、問題追查</td></tr>
+        <tr><td>登入狀態 Cookie</td><td>系統自動設定</td><td>讓你保持登入（30 天內有使用就不必重新登入）與防止跨站偽造請求</td></tr>
+    </tbody>
+</table>
+</div>
+<p>我們不蒐集你的電話、Email、位置、通訊錄、相片，不使用廣告或分析追蹤工具，也不向你收費。</p>
+
+<h2>3. 蒐集目的</h2>
+<p>提供記帳服務與帳號管理、透過 LINE 傳送你設定的通知、系統安全與問題追查（特定目的：069 契約、類似契約或其他法律關係事務；090 消費者、客戶管理與服務；135 資（通）訊服務；136 資（通）訊與資料庫管理）。</p>
+
+<h2>4. 本服務中誰看得到你的資料</h2>
+<p>本服務是給家人、同事一起記帳用的。新使用者須經我們的管理員開通才能使用；<strong>開通後，所有已開通的使用者都可以看到彼此的記帳紀錄與顯示名稱</strong>，但只有本人能修改自己的紀錄。你的帳戶、預算與推播設定只有你自己看得到。</p>
+
+<h2>5. 交給誰處理（委外處理）</h2>
+<div class="table-wrap">
+<table>
+    <thead><tr><th>對象</th><th>處理的資料</th><th>地區</th></tr></thead>
+    <tbody>
+        <tr><td>LY Corporation（LINE）</td><td>登入驗證；Bot 訊息與推播通知的內容</td><td>日本、台灣</td></tr>
+        <tr><td>Anthropic, PBC（Claude AI 服務）</td><td>你使用對話記帳時輸入的文字，以及判讀所需的分類、帳戶名稱與相關紀錄</td><td>美國</td></tr>
+        <tr><td>Google LLC（Google Cloud）</td><td>網站主機、資料庫、備份與系統記錄</td><td>台灣（asia-east1）</td></tr>
+        <tr><td>Google Play</td><td>App 下載與更新（由 Google 依其政策處理）</td><td>—</td></tr>
+    </tbody>
+</table>
+</div>
+<p>以上業者只為提供本服務而處理你的資料；送到 Anthropic 的內容依其商業服務條款處理。我們不會把你的資料賣給或提供給其他人用於行銷。</p>
+
+<h2>6. 保存期間</h2>
+<p>帳號存在期間持續保存。你刪除帳號時立即永久刪除（第 8 點）；垃圾桶中的紀錄 30 天後自動清除；系統記錄 30 天後自動清除；備份最長約 35 天後自然消失。</p>
+
+<h2>7. 你的權利</h2>
+<p>依個人資料保護法第 3 條，你可以查詢、閱覽、取得複本（報表頁可匯出 CSV）、補充或更正（直接修改紀錄與設定）、請求停止蒐集處理利用及刪除（自行刪除帳號）。其他請求請寄信到 @if (op.HasEmail) { <a href="mailto:@op.Email.Trim()">@op.Email.Trim()</a> } else { @OperatorOptions.NotSet }。你可以選擇不提供資料，但沒有 LINE 登入就無法使用本服務。</p>
+
+<h2>8. 刪除帳號</h2>
+<p>你可以隨時在「設定 → 刪除帳號」永久刪除帳號與所有資料，詳細步驟與保留項目見<a href="/privacy/account-deletion">〈刪除帳號說明〉</a>。</p>
+
+<h2>9. 資料安全</h2>
+<p>全程使用 HTTPS 加密傳輸；資料庫與備份存放在 Google Cloud，備份另以加密金鑰保護；只有本人與經授權的維運人員能存取。</p>
+
+<h2>10. 兒童</h2>
+<p>本服務不以未滿 18 歲的人為對象。</p>
+
+<h2>11. 政策修改</h2>
+<p>修改時會更新本頁的「最後更新」日期；內容有重大變更時會一併更新生效日。</p>
+
+<h2>12. 聯絡我們</h2>
+<p>@op.NameOrPlaceholder，@if (op.HasEmail) { <a href="mailto:@op.Email.Trim()">@op.Email.Trim()</a> } else { @OperatorOptions.NotSet }</p>
+
+<partial name="_OperatorFooter" model="Model" />

@@ -1,0 +1,16 @@
+@model LoginModel
+@{
+    Layout = "_Bare";
+    ViewData["Title"] = "登入";
+}
+@* [新增] 登入頁（US-39-4、隱私權政策與刪除帳號 SA 4.3）：按下按鈕才轉去 LINE *@
+<div class="w-full max-w-sm">
+    <div class="rounded-3xl bg-surface p-8 text-center shadow-sm">
+        <img src="/icon.svg" alt="" width="64" height="64" class="mx-auto h-16 w-16 rounded-2xl" />
+        <h1 class="mt-4 text-xl font-bold">AllMoneyBack 記帳</h1>
+        <p class="mt-2 text-sm text-gray-500">家人、同事一起記帳，隨時看報表。用 LINE 帳號登入，新使用者須經管理員開通。</p>
+        <a href="@Model.LineUrl" class="pressable mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-[#06C755] font-semibold text-white hover:opacity-90">用 LINE 登入</a>
+        <p class="mt-4 text-xs text-gray-500">使用前請先閱讀<a href="/privacy" class="font-medium text-green-700 underline underline-offset-2">《隱私權政策》</a></p>
+    </div>
+    <partial name="_PolicyLinks" />
+</div>
