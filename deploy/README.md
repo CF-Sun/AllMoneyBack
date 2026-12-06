@@ -18,7 +18,7 @@ push main ─▶ test（NUnit＋PostgreSQL）─▶ build（docker build、推 A
 | `.github/workflows/deploy.yml` | 部署與手動退版（Actions → Deploy → Run workflow → rollback） |
 | `deploy/backup.sh` | 先試 Cloud SQL 隨選備份；不支援（免費試用版）就匯出 SQL 到 `gs://<BUCKET>/predeploy/`；都失敗就中止 |
 | `deploy/deploy.sh <標籤>` | 無流量部署＋煙霧測試＋切流量＋失敗退回 |
-| `deploy/smoke.sh <網址>` | `/health`（200 且含 ok）與 `/auth/login`（200），會重試 |
+| `deploy/smoke.sh <網址>` | `/health`（200 且含 ok）與 `/auth/login`（200 或 302，LINE 登入已設定時會導向 LINE），會重試 |
 | `deploy/rollback.sh [修訂版本]` | 只切流量退版 |
 
 **關於 Migrator**：`tools/AllMoneyBack.Migrator` 是舊 SQLite 一次性匯入工具，與 V004 無關；V004 等資料轉換由網站啟動時的 EF Migration 執行（同一交易、核對失敗整批回滾），所以例行部署不跑 Migrator。Migration 失敗時新容器起不來，流量留在舊版，等於自動中止。
