@@ -1,0 +1,93 @@
+name: Deploy
+
+# main 有新提交就走：測試 → 建映像推 Artifact Registry → （等人核准）備份 → 部署 Cloud Run → 煙霧測試，失敗自動退回。
+# 也可手動觸發：Actions → Deploy → Run workflow（可選 rollback，只切流量退版）。
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: deploy 或 rollback
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+      rollback_revision:
+        description: rollback 時指定修訂版本（留空＝前一個）
+        required: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation 需要
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'asia-east1' }}
+  PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://allmoneyback.howhan.com.tw' }}
+
+jobs:
+  test:
+    if: github.event_name == 'push' || inputs.action == 'deploy'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - id: meta
+        run: echo "tag=$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: 建置並推送映像
+        run: |
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${{ vars.AR_REPO || 'amb' }}/web:${{ steps.meta.outputs.tag }}"
+          docker build -t "$image" .
+          docker push "$image"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production # 在 GitHub 設定「必要審核者」，就會在這裡等 CfSun 按核准
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: 部署前備份 Cloud SQL
+        run: deploy/backup.sh "predeploy-${{ needs.build.outputs.tag }}"
+      - name: 部署並煙霧測試（失敗自動退回）
+        run: deploy/deploy.sh "${{ needs.build.outputs.tag }}"
+      - name: 提醒
+        if: success()
+        run: |
+          echo "### 上線後待辦" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 請管理員把主分類「現金」「轉帳」改成真分類" >> "$GITHUB_STEP_SUMMARY"
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: deploy/rollback.sh "$ROLLBACK_REVISION"
+        env:
+          ROLLBACK_REVISION: ${{ inputs.rollback_revision }}
