@@ -78,6 +78,7 @@ public class UserDeletionTests : QaBase
         var fks = (string)(await Tdb.ScalarAsync(FkSql))!;
         Assert.That(fks.Split(','), Is.EquivalentTo(new[]
         {
+            "account_transfer.user_id=a", // [新增] V006（D84）
             "app_user.status_changed_by=n", "audit_log.actor_user_id=n", "budget_alert.user_id=a", "chat_message.user_id=a",
             "fund_account.user_id=a", "ledger_record.owner_user_id=a", "txn_main_category.created_by=n", "txn_main_category.updated_by=n",
             "txn_sub_category.created_by=n", "txn_sub_category.updated_by=n", "user_setting.user_id=a",

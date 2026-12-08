@@ -149,6 +149,9 @@ public class LedgerRecord
     /// <summary>[新增] POST 冪等鍵（Idempotency-Key，V002）</summary>
     public Guid? ClientRequestId { get; set; }
 
+    /// <summary>[新增] V006：有值＝這筆是該轉帳的手續費（D65）</summary>
+    public Guid? TransferId { get; set; }
+
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -174,8 +177,38 @@ public class FundAccount
     public int SortOrder { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsDefault { get; set; }
+
+    /// <summary>[新增] V006：期初餘額（可為 0 或負數，±9,999,999,999，D67）</summary>
+    public long OpeningBalance { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// [新增] 帳戶間轉帳（account_transfer，V006，D64）：錢在自己兩個帳戶之間移動，不是收入也不是支出。
+/// 獨立於 ledger_record，所有收支統計自然排除。只有本人看得到（D72）。
+/// </summary>
+public class AccountTransfer
+{
+    public Guid Id { get; set; }
+    public long UserId { get; set; }
+    public DateOnly TransferDate { get; set; }
+    public int Amount { get; set; }
+    public int FromAccountId { get; set; }
+    public int ToAccountId { get; set; }
+    public string? Note { get; set; }
+    public string Source { get; set; } = RecordSources.WebForm;
+    public Guid? ClientRequestId { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>PostgreSQL xmin 系統欄位，樂觀鎖（D82）</summary>
+    public uint Version { get; set; }
+
+    public FundAccount? FromAccount { get; set; }
+    public FundAccount? ToAccount { get; set; }
 }
 
 public class UserSetting

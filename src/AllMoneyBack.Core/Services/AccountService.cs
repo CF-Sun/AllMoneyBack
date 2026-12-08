@@ -13,7 +13,9 @@ namespace AllMoneyBack.Core.Services;
 public record AccountRef(int Id, string Name, bool IsActive);
 
 /// <summary>帳戶維護頁用（GET /api/accounts）</summary>
-public record AccountDto(int Id, string Name, int SortOrder, bool IsActive, bool IsDefault, int RecordCount);
+/// <summary>[調整] V006：加期初餘額、今天的目前餘額、轉帳筆數（含垃圾桶，D81）</summary>
+public record AccountDto(int Id, string Name, int SortOrder, bool IsActive, bool IsDefault, int RecordCount,
+    long OpeningBalance = 0, long Balance = 0, int TransferCount = 0);
 
 /// <summary>
 /// [新增] 帳戶維護（US-27、US-28，SA 子帳戶 2.1、4.1）。
@@ -27,6 +29,7 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
     public const int DefaultSortOrder = 10;
 
     private readonly ILogger _logger = logger ?? NullLogger<AccountService>.Instance;
+    private readonly BalanceService _balances = new(db, audit, time);
 
     // ───────────── 名稱 ─────────────
 
@@ -48,7 +51,7 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
     /// <summary>前端「名稱（已停用）」</summary>
     public static string Label(AccountRef a) => a.IsActive ? a.Name : $"{a.Name}（已停用）";
 
-    private static object Audit(FundAccount a) => new { a.Id, a.UserId, a.Name, a.SortOrder, a.IsActive, a.IsDefault };
+    private static object Audit(FundAccount a) => new { a.Id, a.UserId, a.Name, a.SortOrder, a.IsActive, a.IsDefault, a.OpeningBalance };
 
     private static AppException NotFound() => AppException.NotFound("找不到該帳戶");
 
@@ -71,16 +74,34 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
         var counts = await db.Records.Where(r => r.OwnerUserId == me && ids.Contains(r.AccountId))
             .GroupBy(r => r.AccountId).Select(g => new { g.Key, N = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.N, ct);
-        return list.Select(a => ToDto(a, counts.GetValueOrDefault(a.Id))).ToList();
+        var transfers = await TransferCountsAsync(me, ct);
+        var balances = await _balances.BalancesAsync(me, null, ct);
+        return list.Select(a => ToDto(a, counts.GetValueOrDefault(a.Id), transfers.GetValueOrDefault(a.Id),
+            balances.TryGetValue(a.Id, out var b) ? b.Balance : a.OpeningBalance)).ToList();
     }
 
-    private static AccountDto ToDto(FundAccount a, int recordCount) => new(a.Id, a.Name, a.SortOrder, a.IsActive, a.IsDefault, recordCount);
+    /// <summary>[新增] 每個帳戶被幾筆轉帳用到（轉出或轉入，含垃圾桶，D81）</summary>
+    private async Task<Dictionary<int, int>> TransferCountsAsync(long me, CancellationToken ct)
+    {
+        var from = await db.Transfers.AsNoTracking().Where(t => t.UserId == me)
+            .GroupBy(t => t.FromAccountId).Select(g => new { g.Key, N = g.Count() }).ToListAsync(ct);
+        var to = await db.Transfers.AsNoTracking().Where(t => t.UserId == me)
+            .GroupBy(t => t.ToAccountId).Select(g => new { g.Key, N = g.Count() }).ToListAsync(ct);
+        var d = new Dictionary<int, int>();
+        foreach (var x in from.Concat(to)) d[x.Key] = d.GetValueOrDefault(x.Key) + x.N;
+        return d;
+    }
 
-    private async Task<AccountDto> DtoAsync(long me, int id, CancellationToken ct)
+    private static AccountDto ToDto(FundAccount a, int recordCount, int transferCount, long balance)
+        => new(a.Id, a.Name, a.SortOrder, a.IsActive, a.IsDefault, recordCount, a.OpeningBalance, balance, transferCount);
+
+    /// <summary>[調整] V006 單一帳戶（含期初、目前餘額、轉帳筆數）</summary>
+    public async Task<AccountDto> DtoAsync(long me, int id, CancellationToken ct = default)
     {
         var a = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.UserId == me, ct) ?? throw NotFound();
         var n = await db.Records.CountAsync(r => r.AccountId == id && r.OwnerUserId == me, ct);
-        return ToDto(a, n);
+        var t = await db.Transfers.CountAsync(x => x.UserId == me && (x.FromAccountId == id || x.ToAccountId == id), ct);
+        return ToDto(a, n, t, await _balances.BalanceAsync(me, id, ct));
     }
 
     /// <summary>對話用：本人全部帳戶（含停用），依排序</summary>
@@ -144,14 +165,20 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
     // ───────────── 維護 ─────────────
 
     public async Task<AccountDto> CreateAsync(long me, string? name, CancellationToken ct = default)
+        => await CreateAsync(me, name, null, ct);
+
+    /// <summary>[調整] V006：新增時可一起填期初餘額，不帶＝0（D67）</summary>
+    public async Task<AccountDto> CreateAsync(long me, string? name, long? openingBalance, CancellationToken ct)
     {
         var n = NormalizeName(name);
+        if (openingBalance is not null) BalanceService.ValidateOpening(openingBalance);
         await EnsureUniqueAsync(me, n, null, ct);
         var maxOrder = await db.Accounts.Where(a => a.UserId == me).MaxAsync(a => (int?)a.SortOrder, ct) ?? 0;
         var now = time.UtcNow;
         var item = new FundAccount
         {
             UserId = me, Name = n, SortOrder = maxOrder + 10, IsActive = true, IsDefault = false, CreatedAt = now, UpdatedAt = now,
+            OpeningBalance = openingBalance ?? 0,
         };
         await RunAsync(async () =>
         {
@@ -160,7 +187,7 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
             audit.Add(me, AuditSources.Web, "ACCOUNT_CREATE", Entity, item.Id.ToString(), after: Audit(item));
             await db.SaveChangesAsync(ct);
         }, ct);
-        return ToDto(item, 0);
+        return ToDto(item, 0, 0, item.OpeningBalance);
     }
 
     public async Task<AccountDto> RenameAsync(long me, int id, string? name, CancellationToken ct = default)
@@ -269,6 +296,8 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
                 var item = all.FirstOrDefault(a => a.Id == id) ?? throw NotFound();
                 if (item.IsDefault) throw new AppException(ErrorCodes.AccountIsDefault, 422, "預設帳戶不能刪除，請先把其他帳戶設為預設");
                 if (await db.Records.AnyAsync(r => r.AccountId == id, ct)) throw InUse();
+                // [新增] V006：被任何轉帳（含垃圾桶，轉出或轉入）用到也只能停用（D81）
+                if (await db.Transfers.AnyAsync(t => t.UserId == me && (t.FromAccountId == id || t.ToAccountId == id), ct)) throw InUse();
 
                 var before = Audit(item);
                 db.Accounts.Remove(item);
@@ -284,7 +313,7 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
         }
     }
 
-    private static AppException InUse() => new(ErrorCodes.AccountInUse, 409, "此帳戶已有紀錄使用（含垃圾桶），只能停用不能刪除");
+    private static AppException InUse() => new(ErrorCodes.AccountInUse, 409, "此帳戶已有紀錄或轉帳使用（含垃圾桶），只能停用不能刪除");
 
     // ───────────── 內部 ─────────────
 

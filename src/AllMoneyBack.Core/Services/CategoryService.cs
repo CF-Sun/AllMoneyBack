@@ -45,6 +45,22 @@ public class CategoryService(IAppDb db, AuditService audit, AppTime time)
     /// <summary>子分類「可選」＝本身啟用且所屬主分類啟用（C3；全系統只在這裡定義）</summary>
     public static bool IsSelectable(bool subActive, bool mainActive) => subActive && mainActive;
 
+    /// <summary>[新增] 「其他」主分類名稱（手續費、餘額調整用，D71）</summary>
+    public const string OtherName = "其他";
+
+    /// <summary>
+    /// [新增] 該形式啟用中、lower(name) = '其他' 的主分類 id（D71）。找不到丟 422 OTHER_CATEGORY_MISSING，不自動建立（Q3）。
+    /// 手續費與對帳共用。
+    /// </summary>
+    public static async Task<int> OtherMainIdAsync(IAppDb db, TxnType type, string? hint = null, CancellationToken ct = default)
+    {
+        var id = await db.MainCategories.AsNoTracking()
+            .Where(m => m.TxnType == type && m.IsActive && m.Name.ToLower() == OtherName)
+            .OrderBy(m => m.Id).Select(m => (int?)m.Id).FirstOrDefaultAsync(ct);
+        return id ?? throw new AppException(ErrorCodes.OtherCategoryMissing, 422,
+            $"找不到啟用中的{type.ToLabel()}主分類「其他」，請管理員先到分類維護頁建立{hint}");
+    }
+
     /// <summary>名稱正規化：去頭尾空白，1～30 字；不得含 Unicode Cc、Cf、Zl、Zp（D9）</summary>
     public static string NormalizeName(string? name)
     {

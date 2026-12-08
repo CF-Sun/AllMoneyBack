@@ -71,7 +71,7 @@ public class PureLogicTests
     [Test]
     public void CsvHeader_UsesNewWording()
     {
-        Assert.That(ReportService.CsvHeader, Is.EqualTo(new[] { "日期", "形式", "金額", "主分類", "子分類", "帳戶", "備註", "記錄人", "來源", "建立時間" }));
+        Assert.That(ReportService.CsvHeader, Is.EqualTo(new[] { "日期", "形式", "金額", "主分類", "子分類", "帳戶", "備註", "記錄人", "來源", "建立時間", "轉出帳戶", "轉入帳戶" })); // V006（D74）：新兩欄放最後
         Assert.That(string.Join(",", ReportService.CsvHeader), Does.Not.Contain("方式").And.Not.Contain("類型"));
         Assert.That(ReportService.CsvHeader, Does.Contain("記錄人"));
     }

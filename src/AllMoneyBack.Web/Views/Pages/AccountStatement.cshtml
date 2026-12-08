@@ -1,0 +1,21 @@
+@model AppUser
+@* [新增] V006 單一帳戶明細（US-46、D79）：頁面本身不查資料，account-statement.js 呼叫 /api/accounts/{id}/statement *@
+<div id="statement" data-account-id="@ViewData["AccountId"]">
+    <div class="mb-3 flex items-center gap-2">
+        <a href="/settings" class="flex h-11 w-11 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100" aria-label="回設定">@Icons.Svg("arrow-left", "h-5 w-5")</a>
+        <h1 id="st-title" class="min-w-0 flex-1 truncate text-lg font-bold">帳戶明細</h1>
+    </div>
+    <section class="mb-3 flex flex-wrap items-end gap-2 rounded-2xl bg-surface p-3 shadow-sm">
+        <div><label for="st-from" class="mb-1 block text-xs text-gray-500">起月</label>
+            <input id="st-from" type="month" class="h-11 rounded-xl border border-gray-300 bg-surface px-3 text-sm focus:border-green-500 focus:outline-none" /></div>
+        <div><label for="st-to" class="mb-1 block text-xs text-gray-500">迄月</label>
+            <input id="st-to" type="month" class="h-11 rounded-xl border border-gray-300 bg-surface px-3 text-sm focus:border-green-500 focus:outline-none" /></div>
+        <button type="button" id="st-apply" class="pressable h-11 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white hover:bg-green-700">查詢</button>
+        <p class="w-full text-xs text-gray-400">一次最多查 12 個月；未來日期的紀錄照樣列出並標「未來」，但不算進目前餘額。</p>
+    </section>
+    <div id="st-body"><div class="py-16 text-center text-gray-400">載入中…</div></div>
+</div>
+
+@section Scripts {
+    <script src="/js/account-statement.js" asp-append-version="true"></script>
+}

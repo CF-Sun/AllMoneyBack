@@ -137,7 +137,10 @@ public class LineWebhookController(
         var text = message!["text"]?.GetValue<string>() ?? "";
         var result = await chat.HandleAsync(user, ChatService.ChannelLine, text, ct);
         var messages = new List<JsonObject> { LineMessages.Text(result.Reply) };
-        messages.AddRange(result.AddedRecords.Take(3).Select(r => FlexBuilder.RecordCard("已記帳 ✅", r)));
+        // 卡片合計最多 3 張：先紀錄、後轉帳（V006 4.9）
+        var cards = result.AddedRecords.Select(r => FlexBuilder.RecordCard("已記帳 ✅", r))
+            .Concat(result.AddedTransfers.Select(t => FlexBuilder.TransferCard("已記轉帳 ✅", t)));
+        messages.AddRange(cards.Take(3));
         await line.ReplyAsync(replyToken, messages, ct);
     }
 

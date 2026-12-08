@@ -24,6 +24,7 @@
             <ul id="deletion-summary" class="mt-3 space-y-1.5 rounded-2xl bg-gray-50 p-4 text-[15px] text-gray-800">
                 <li>記帳紀錄 <strong data-count="records">@(s!.Records + s.TrashRecords)</strong> 筆（其中垃圾桶 <span data-count="trash">@s.TrashRecords</span> 筆）</li>
                 <li>你的 <strong data-count="accounts">@s.Accounts</strong> 個帳戶（錢放在哪裡，如現金、郵局）</li>
+                <li>帳戶間轉帳 <strong data-count="transfers">@s.Transfers</strong> 筆（含垃圾桶）</li>
                 <li>月預算與推播設定、預算提醒紀錄</li>
                 <li>對話記帳的對話內容（網站與 LINE）</li>
                 <li>LINE 綁定與名稱、大頭貼</li>

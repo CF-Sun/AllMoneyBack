@@ -41,6 +41,8 @@ public static class DependencyInjection
         services.AddScoped<DashboardService>();
         services.AddScoped<RecordService>();
         services.AddScoped<AccountService>();
+        services.AddScoped<TransferService>(); // [新增] V006
+        services.AddScoped<BalanceService>();
         services.AddScoped<ReportService>();
         services.AddScoped<SettingService>();
         services.AddScoped<BudgetService>();

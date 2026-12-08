@@ -27,6 +27,9 @@ public record RecordDto(
 {
     /// <summary>[新增] 刪除時間的台北日期 yyyy-MM-dd（垃圾桶用，BUG-14）</summary>
     public string? DeletedDate { get; init; }
+
+    /// <summary>[新增] V006：這筆是哪筆轉帳的手續費；只有自己的紀錄才有值（D72）</summary>
+    public Guid? TransferId { get; init; }
 }
 
 public record DailyTotal(string Date, long Expense, long Income); // [調整] 彙總用 long（BUG-07）
@@ -129,7 +132,10 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         r.Version.ToString(),
         r.CreatedAt,
         r.UpdatedAt,
-        r.DeletedAt);
+        r.DeletedAt)
+    {
+        TransferId = r.OwnerUserId == me ? r.TransferId : null,
+    };
 
     private IQueryable<LedgerRecord> WithRefs() =>
         db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Account).Include(r => r.Owner);
@@ -286,6 +292,11 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
                       ?? throw AppException.NotFound();
             if (rec.OwnerUserId != me) throw AppException.NotOwner();
             if (p.Version is { } v && v != rec.Version) throw AppException.Concurrency();
+            // [新增] 手續費紀錄只能改主分類、子分類、備註（D70）
+            if (rec.TransferId is not null
+                && ((p.Date is { } pd && pd != rec.RecordDate) || (p.Amount is { } pa && pa != rec.Amount)
+                    || (p.Type is { } pt && pt != rec.TxnType) || (p.AccountId is { } pac && pac != rec.AccountId)))
+                throw FeeLocked("這筆是轉帳手續費，金額、日期、帳戶請到轉帳修改");
 
             var before = (await LoadAsync(id, me, ct))!;
             var newType = p.Type ?? rec.TxnType;
@@ -367,11 +378,12 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         var rec = await db.Records.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id && r.DeletedAt == null, ct)
                   ?? throw AppException.NotFound();
         if (rec.OwnerUserId != me) throw AppException.NotOwner();
+        if (rec.TransferId is not null) throw FeeLocked("這筆是轉帳手續費，請刪除整筆轉帳，或把轉帳的手續費改為 0");
 
         var now = time.UtcNow;
         var dto = await DbTx.RunAsync(db, async () =>
         {
-            var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt == null)
+            var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt == null && r.TransferId == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeletedAt, now).SetProperty(r => r.UpdatedAt, now), ct);
             if (affected == 0) throw AppException.NotFound();
 
@@ -387,7 +399,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     /// <summary>自己的垃圾桶（US-07）；[調整] 附刪除時間的台北日期（BUG-14）</summary>
     public async Task<IReadOnlyList<RecordDto>> TrashAsync(long me, CancellationToken ct = default)
     {
-        var rows = await WithRefs().Where(r => r.OwnerUserId == me && r.DeletedAt != null)
+        // [調整] V006：手續費紀錄包在轉帳裡，不單獨列出（D69）
+        var rows = await WithRefs().Where(r => r.OwnerUserId == me && r.DeletedAt != null && r.TransferId == null)
             .OrderByDescending(r => r.DeletedAt).ToListAsync(ct);
         return rows.Select(r => ToDto(r, me) with { DeletedDate = DateRange.Fmt(DateOnly.FromDateTime(time.ToLocal(r.DeletedAt!.Value).DateTime)) })
             .ToList();
@@ -396,10 +409,13 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     /// <summary>還原：他人或不存在一律 404；方式／分類停用也照樣還原（[調整] 與稽核同一交易，BUG-17）</summary>
     public async Task<RecordDto> RestoreAsync(long me, Guid id, CancellationToken ct = default)
     {
+        if (await db.Records.AnyAsync(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt != null && r.TransferId != null, ct))
+            throw FeeLocked("這筆是轉帳手續費，請在垃圾桶還原整筆轉帳");
+
         var now = time.UtcNow;
         var dto = await DbTx.RunAsync(db, async () =>
         {
-            var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt != null)
+            var affected = await db.Records.Where(r => r.Id == id && r.OwnerUserId == me && r.DeletedAt != null && r.TransferId == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(r => r.DeletedAt, (DateTimeOffset?)null).SetProperty(r => r.UpdatedAt, now), ct);
             if (affected == 0) throw AppException.NotFound("垃圾桶中找不到該筆紀錄");
 
@@ -415,12 +431,26 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     /// <summary>清除超過 30 天的軟刪除紀錄，並清除 7 天前的 Webhook 去重紀錄</summary>
     public async Task<(int Records, int WebhookEvents)> PurgeAsync(CancellationToken ct = default)
     {
-        var cutoff = time.UtcNow.AddDays(-TrashDays);
-        var n = await db.Records.Where(r => r.DeletedAt != null && r.DeletedAt < cutoff).ExecuteDeleteAsync(ct);
-        var eventCutoff = time.UtcNow.AddDays(-7);
-        var e = await db.LineWebhookEvents.Where(x => x.ReceivedAt < eventCutoff).ExecuteDeleteAsync(ct);
-        return (n, e);
+        var r = await PurgeAllAsync(ct);
+        return (r.Records, r.WebhookEvents);
     }
+
+    /// <summary>[新增] V006：同一交易先清轉帳（含手續費），再清紀錄與 Webhook 去重紀錄（D69）</summary>
+    public async Task<(int Records, int Transfers, int WebhookEvents)> PurgeAllAsync(CancellationToken ct = default)
+    {
+        var cutoff = time.UtcNow.AddDays(-TrashDays);
+        var eventCutoff = time.UtcNow.AddDays(-7);
+        return await DbTx.RunAsync(db, async () =>
+        {
+            var t = await new TransferService(db, audit, time).PurgeExpiredAsync(cutoff, ct);
+            var n = await db.Records.Where(r => r.DeletedAt != null && r.DeletedAt < cutoff).ExecuteDeleteAsync(ct);
+            var e = await db.LineWebhookEvents.Where(x => x.ReceivedAt < eventCutoff).ExecuteDeleteAsync(ct);
+            return (n, t, e);
+        }, ct);
+    }
+
+    /// <summary>[新增] 手續費紀錄的鎖定錯誤（D70）</summary>
+    public static AppException FeeLocked(string message) => new(ErrorCodes.TransferFeeLocked, 422, message);
 
     /// <summary>該形式排序第一個啟用中的主分類（只給對話記帳用，Q1；網站表單必填）</summary>
     public async Task<int> DefaultMainCategoryIdAsync(TxnType type, CancellationToken ct = default)

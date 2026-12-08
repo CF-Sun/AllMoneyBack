@@ -23,6 +23,14 @@ public class PagesController(CurrentUser current) : Controller
     [HttpGet("/trash")]
     public Task<IActionResult> Trash() => PageAsync("Trash", "垃圾桶");
 
+    /// <summary>[新增] V006：單一帳戶明細（US-46）。頁面本身不查資料，JS 呼叫 statement API</summary>
+    [HttpGet("/accounts/{id:int}")]
+    public Task<IActionResult> AccountStatement(int id)
+    {
+        ViewData["AccountId"] = id;
+        return PageAsync("AccountStatement", "帳戶明細");
+    }
+
     [HttpGet("/settings")]
     public Task<IActionResult> Settings() => PageAsync("Settings", "設定");
 

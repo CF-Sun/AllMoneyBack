@@ -15,6 +15,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<SubCategory> SubCategories => Set<SubCategory>();
     public DbSet<LedgerRecord> Records => Set<LedgerRecord>();
     public DbSet<FundAccount> Accounts => Set<FundAccount>();
+    public DbSet<AccountTransfer> Transfers => Set<AccountTransfer>();
     public DbSet<UserSetting> UserSettings => Set<UserSetting>();
     public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
@@ -91,7 +92,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         // [新增] V004：帳戶（每人私有，SA 子帳戶 3.2）。lower(name) 唯一索引與 CHECK 由 Migration 的 SQL 建立
         b.Entity<FundAccount>(e =>
         {
-            e.ToTable("fund_account", t => t.HasCheckConstraint("ck_fund_account_default_active", "NOT is_default OR is_active"));
+            e.ToTable("fund_account", t =>
+            {
+                t.HasCheckConstraint("ck_fund_account_default_active", "NOT is_default OR is_active");
+                t.HasCheckConstraint("ck_fund_account_opening_range", "opening_balance BETWEEN -9999999999 AND 9999999999"); // [新增] V006
+            });
             e.HasKey(x => x.Id).HasName("fund_account_pkey");
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
             e.Property(x => x.UserId).HasColumnName("user_id");
@@ -99,6 +104,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.SortOrder).HasColumnName("sort_order");
             e.Property(x => x.IsActive).HasColumnName("is_active");
             e.Property(x => x.IsDefault).HasColumnName("is_default");
+            e.Property(x => x.OpeningBalance).HasColumnName("opening_balance").HasDefaultValue(0L); // [新增] V006
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             e.HasAlternateKey(x => new { x.Id, x.UserId }).HasName("uq_fund_account_id_user");
@@ -106,9 +112,46 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).HasConstraintName("fund_account_user_id_fkey").OnDelete(DeleteBehavior.NoAction);
         });
 
+        // [新增] V006：帳戶間轉帳（SA 帳戶餘額與轉帳 3.2、3.3）
+        b.Entity<AccountTransfer>(e =>
+        {
+            e.ToTable("account_transfer", t =>
+            {
+                t.HasCheckConstraint("ck_account_transfer_amount", "amount BETWEEN 1 AND 99999999");
+                t.HasCheckConstraint("ck_account_transfer_diff", "from_account_id <> to_account_id");
+                t.HasCheckConstraint("ck_account_transfer_source", "source IN ('line', 'web_chat', 'web_form')");
+            });
+            e.HasKey(x => x.Id).HasName("account_transfer_pkey");
+            e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.TransferDate).HasColumnName("transfer_date");
+            e.Property(x => x.Amount).HasColumnName("amount");
+            e.Property(x => x.FromAccountId).HasColumnName("from_account_id");
+            e.Property(x => x.ToAccountId).HasColumnName("to_account_id");
+            e.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
+            e.Property(x => x.Source).HasColumnName("source").HasMaxLength(10).HasDefaultValue(RecordSources.WebForm);
+            e.Property(x => x.ClientRequestId).HasColumnName("client_request_id");
+            e.Property(x => x.DeletedAt).HasColumnName("deleted_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.Property(x => x.Version).IsRowVersion();
+            e.HasAlternateKey(x => new { x.Id, x.UserId }).HasName("uq_account_transfer_id_user");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).HasConstraintName("fk_account_transfer_user_id").OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.FromAccount).WithMany().HasForeignKey(x => new { x.FromAccountId, x.UserId })
+                .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_transfer_from_account").OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.ToAccount).WithMany().HasForeignKey(x => new { x.ToAccountId, x.UserId })
+                .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_transfer_to_account").OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.UserId, x.TransferDate }).HasDatabaseName("ix_transfer_user_date").HasFilter("deleted_at IS NULL");
+            e.HasIndex(x => new { x.UserId, x.DeletedAt }).HasDatabaseName("ix_transfer_user_trash").HasFilter("deleted_at IS NOT NULL");
+            e.HasIndex(x => new { x.FromAccountId, x.UserId }).HasDatabaseName("ix_transfer_from");
+            e.HasIndex(x => new { x.ToAccountId, x.UserId }).HasDatabaseName("ix_transfer_to");
+            e.HasIndex(x => new { x.UserId, x.ClientRequestId }).IsUnique()
+                .HasDatabaseName("ux_transfer_user_client_req").HasFilter("client_request_id IS NOT NULL");
+        });
+
         b.Entity<LedgerRecord>(e =>
         {
-            e.ToTable("ledger_record");
+            e.ToTable("ledger_record", t => t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1")); // [新增] V006
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             e.Property(x => x.OwnerUserId).HasColumnName("owner_user_id");
@@ -140,6 +183,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_record_account").OnDelete(DeleteBehavior.NoAction);
             // (account_id, owner_user_id)：帳戶篩選、recordCount、刪除帳戶時的外鍵檢查共用
             e.HasIndex(x => new { x.AccountId, x.OwnerUserId }).HasDatabaseName("ix_record_account");
+            // [新增] V006：手續費紀錄連到所屬轉帳，必須屬於同一人；一筆轉帳最多一筆手續費（D65）
+            e.Property(x => x.TransferId).HasColumnName("transfer_id");
+            e.HasOne<AccountTransfer>().WithMany().HasForeignKey(x => new { x.TransferId, x.OwnerUserId })
+                .HasPrincipalKey(t => new { t.Id, t.UserId }).HasConstraintName("fk_record_transfer").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            // 與 SA 3.3 差異：建成 (transfer_id, owner_user_id)，同時滿足 EF 對複合外鍵的索引需求；
+            // transfer_id 是轉帳主鍵且外鍵強制 owner = 轉帳擁有者，所以唯一性與「一筆轉帳最多一筆手續費」等價
+            e.HasIndex(x => new { x.TransferId, x.OwnerUserId }).IsUnique().HasDatabaseName("ux_record_transfer_fee").HasFilter("transfer_id IS NOT NULL");
         });
 
         b.Entity<UserSetting>(e =>

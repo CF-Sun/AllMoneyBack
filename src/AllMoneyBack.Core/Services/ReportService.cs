@@ -199,10 +199,12 @@ public class ReportService(IAppDb db, AppTime? time = null)
         return $"records_{scope}_{DateRange.Fmt(q.From)}-{DateRange.Fmt(q.To)}.csv";
     }
 
-    /// <summary>[調整] D37：帳戶欄放在「子分類」之後</summary>
-    public static readonly string[] CsvHeader = ["日期", "形式", "金額", "主分類", "子分類", "帳戶", "備註", "記錄人", "來源", "建立時間"];
+    /// <summary>[調整] D37：帳戶欄放在「子分類」之後；V006（D74）：「轉出帳戶、轉入帳戶」放最後，既有 10 欄位置不變</summary>
+    public static readonly string[] CsvHeader = ["日期", "形式", "金額", "主分類", "子分類", "帳戶", "備註", "記錄人", "來源", "建立時間", "轉出帳戶", "轉入帳戶"];
 
-    /// <summary>CSV 匯出：範圍與畫面一致；UTF-8 BOM、CRLF；防公式注入</summary>
+    public const string TransferLabel = "轉帳";
+
+    /// <summary>CSV 匯出：範圍與畫面一致；UTF-8 BOM、CRLF；防公式注入。[調整] V006：scope=me 時合併轉帳列（D74）</summary>
     public async Task<string> BuildCsvAsync(long me, ReportQuery q, CancellationToken ct = default)
     {
         ValidateRange(q.From, q.To);
@@ -213,24 +215,55 @@ public class ReportService(IAppDb db, AppTime? time = null)
             .OrderBy(r => r.RecordDate).ThenBy(r => r.CreatedAt)
             .ToListAsync(ct);
 
-        var sb = new StringBuilder("﻿");
+        var lines = rows.Select(r => (r.RecordDate, r.CreatedAt, Cells: new[]
+        {
+            DateRange.Fmt(r.RecordDate),
+            r.TxnType.ToLabel(),
+            r.Amount.ToString(CultureInfo.InvariantCulture),
+            CsvCell(r.MainCategory?.Name),
+            CsvCell(r.SubCategory?.Name),
+            CsvCell(r.Account?.Name),
+            CsvCell(r.Note),
+            CsvCell(r.Owner?.DisplayName),
+            r.Source,
+            _time.ToLocal(r.CreatedAt).ToString(CsvTimeFormat, CultureInfo.InvariantCulture), // [調整] D17：台北時間
+            "",
+            "",
+        })).ToList();
+
+        // 轉帳只有本人看得到（D72）：scope=user／all 不含轉帳列
+        if (q.Scope == ReportScope.Me)
+        {
+            var myName = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.DisplayName).FirstOrDefaultAsync(ct);
+            var tq = db.Transfers.AsNoTracking().Include(t => t.FromAccount).Include(t => t.ToAccount)
+                .Where(t => t.UserId == me && t.DeletedAt == null && t.TransferDate >= q.From && t.TransferDate <= q.To);
+            if (q.AccountId is { } aid) tq = tq.Where(t => t.FromAccountId == aid || t.ToAccountId == aid);
+            foreach (var t in await tq.ToListAsync(ct))
+            {
+                lines.Add((t.TransferDate, t.CreatedAt, new[]
+                {
+                    DateRange.Fmt(t.TransferDate),
+                    TransferLabel,
+                    t.Amount.ToString(CultureInfo.InvariantCulture),
+                    "",
+                    "",
+                    "",
+                    CsvCell(t.Note),
+                    CsvCell(myName),
+                    t.Source,
+                    _time.ToLocal(t.CreatedAt).ToString(CsvTimeFormat, CultureInfo.InvariantCulture),
+                    CsvCell(t.FromAccount?.Name),
+                    CsvCell(t.ToAccount?.Name),
+                }));
+            }
+        }
+
+        var sb = new StringBuilder("\uFEFF");
         sb.Append(string.Join(',', CsvHeader));
-        foreach (var r in rows)
+        foreach (var l in lines.OrderBy(l => l.RecordDate).ThenBy(l => l.CreatedAt))
         {
             sb.Append("\r\n");
-            sb.Append(string.Join(',', new[]
-            {
-                DateRange.Fmt(r.RecordDate),
-                r.TxnType.ToLabel(),
-                r.Amount.ToString(CultureInfo.InvariantCulture),
-                CsvCell(r.MainCategory?.Name),
-                CsvCell(r.SubCategory?.Name),
-                CsvCell(r.Account?.Name),
-                CsvCell(r.Note),
-                CsvCell(r.Owner?.DisplayName),
-                r.Source,
-                _time.ToLocal(r.CreatedAt).ToString(CsvTimeFormat, CultureInfo.InvariantCulture), // [調整] D17：台北時間
-            }));
+            sb.Append(string.Join(',', l.Cells));
         }
 
         return sb.ToString();

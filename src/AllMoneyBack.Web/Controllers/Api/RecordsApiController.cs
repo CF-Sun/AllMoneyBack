@@ -10,7 +10,7 @@ namespace AllMoneyBack.Web.Controllers.Api;
 /// <summary>帳務紀錄 API（US-05、US-06、US-07）</summary>
 [ApiController]
 [Route("api")]
-public class RecordsApiController(CurrentUser current, RecordService records, BudgetService budget, IAppDb db) : ControllerBase
+public class RecordsApiController(CurrentUser current, RecordService records, BudgetService budget, IAppDb db, TransferService transfers) : ControllerBase
 {
     [HttpGet("records")]
     public async Task<IActionResult> List(
@@ -125,7 +125,8 @@ public class RecordsApiController(CurrentUser current, RecordService records, Bu
     public async Task<IActionResult> Trash(CancellationToken ct)
     {
         var me = await current.RequireActiveAsync(ct);
-        return Ok(new { items = await records.TrashAsync(me.Id, ct) });
+        // [調整] V006：追加 transfers（自己的、在垃圾桶的轉帳，含手續費）；items 不含手續費紀錄（D69）
+        return Ok(new { items = await records.TrashAsync(me.Id, ct), transfers = await transfers.TrashAsync(me.Id, ct) });
     }
 
     [HttpPost("trash/{id:guid}/restore")]

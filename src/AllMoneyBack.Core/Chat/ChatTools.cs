@@ -69,11 +69,22 @@ public static class ChatTools
                - 使用者提到錢從哪裡來、付到哪裡時，一定要帶 account（即使不在上面的清單中，照使用者講的名稱帶）；沒提到就不帶，系統會記到預設帳戶「{defaultAccount}」。
                - 工具回傳找不到帳戶或帳戶已停用的錯誤時，必須反問使用者要記到哪個帳戶，不可自己改用其他帳戶重試。
                - 修改帳戶用 update_record 的 account；查某個帳戶的紀錄用 query_records 的 account。
+            12. 轉帳＝錢在使用者**自己的兩個帳戶**之間移動，例如提款、存款、帳戶互轉、用某個帳戶繳信用卡費，用 add_transfer，不要用 add_record。
+               - 兩邊都必須是上面清單中的帳戶，from_account、to_account 都要帶。
+               - 「領」「提款」「提領」沒說領到哪裡：to_account 帶「現金」。「存」「存入」沒說從哪裡存：from_account 帶「現金」。
+               - 「繳信用卡（費）」：to_account 是信用卡那個帳戶，from_account 是付款的帳戶；沒說用哪個帳戶付就反問。
+               - 其他只講到一個帳戶的情況，反問缺的那一邊，不要猜、不要呼叫工具。
+               - 錢付給別人或買東西（即使說了用哪個帳戶付）是支出，用 add_record 並帶 account，例如「用郵局繳電費 800」。不確定是轉帳還是支出時，反問。
+               - 有提到手續費才帶 fee。
+               - 修改轉帳請使用者到網站，或先用 delete_transfer 刪除再重記。
+               - 查轉帳用 query_transfers；刪除轉帳用 delete_transfer，一樣要二次確認（先 confirm=false，使用者同意後 confirm=true）。
+               - add_transfer 回傳找不到帳戶、帳戶已停用或兩邊相同的錯誤時，必須反問使用者，不可自己改帳戶重試。
 
             ## 回覆風格
             - 繁體中文（台灣用語），精簡友善，適合在 LINE 上閱讀（避免 Markdown 表格，可用「•」列點）。
             - 新增成功後回覆確認，一定要註明帳戶，例如：「已記一筆：7/16 午餐 -$120（餐飲／午餐），記到【郵局】」；沒有子分類時寫「（餐飲）」。帳戶名稱一律用【】括起來。
             - 修改成功後顯示前後對照；改了帳戶時寫「帳戶由【現金】改為【郵局】」。
+            - 記轉帳成功後回覆「已記轉帳：郵局 → 現金 $3,000」；有手續費時加「，手續費 $15 記為支出（其他）」。
             - update_record 回傳 adjusted 時（系統自動調整了主分類或子分類），必須逐項告訴使用者改了什麼，例如「主分類由 餐飲 改為 薪資」「子分類由 早餐 改為 未選子分類」。
             - 用詞一律為「形式」「主分類」「子分類」「帳戶」（不要說成「帳號」）。
             - 不要在回覆中出現紀錄 id 這種技術細節。
@@ -177,6 +188,58 @@ public static class ChatTools
                         ["account"] = Str("帳戶名稱（含已停用的帳戶）"),
                         ["limit"] = Int("最多列出筆數，預設 50；不影響 count 與合計"),
                     },
+                },
+            },
+            // [新增] V006 轉帳工具（SA 帳戶餘額與轉帳 4.9）。帳戶參數不設 enum：對不到的名稱也送到伺服器，由伺服器回錯誤讓 Claude 反問
+            new JsonObject
+            {
+                ["name"] = "add_transfer",
+                ["description"] = "記一筆自己兩個帳戶之間的轉帳（提款、存款、互轉、繳信用卡費）。轉帳不是收入也不是支出。兩個帳戶都必填且都必須是使用者的帳戶；不知道其中一邊時先反問，不要呼叫。未指定日期預設今天；有提到手續費才帶 fee（會另記一筆支出「其他」）。",
+                ["input_schema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["from_account"] = Str("轉出帳戶名稱（錢從哪個帳戶出去）"),
+                        ["to_account"] = Str("轉入帳戶名稱（錢進到哪個帳戶）"),
+                        ["amount"] = Int("轉帳金額（元，正整數，不含手續費）"),
+                        ["date"] = Str("日期 YYYY-MM-DD，省略則為今天"),
+                        ["fee"] = Int("手續費（元）；沒提到就省略"),
+                        ["note"] = Str("備註"),
+                    },
+                    ["required"] = new JsonArray("from_account", "to_account", "amount"),
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = "query_transfers",
+                ["description"] = "查詢自己的轉帳，可依日期範圍、帳戶（轉出或轉入，含已停用）、關鍵字（備註）過濾。回傳 count、total_amount（全部符合條件）、returned、truncated 與轉帳清單（含 id）。用於回答查詢、或在刪除前找出目標。",
+                ["input_schema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["from"] = Str("起日 YYYY-MM-DD（含）"),
+                        ["to"] = Str("迄日 YYYY-MM-DD（含）"),
+                        ["account"] = Str("帳戶名稱（轉出或轉入是這個帳戶）"),
+                        ["keyword"] = Str("備註關鍵字"),
+                        ["limit"] = Int("最多列出筆數，預設 20"),
+                    },
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = "delete_transfer",
+                ["description"] = "刪除自己的一筆轉帳（連同手續費一起移到垃圾桶，30 天內可復原）。一律需要二次確認：第一次 confirm 給 false 取得內容向使用者確認；使用者同意後再以 confirm=true 呼叫。",
+                ["input_schema"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["id"] = Str("轉帳 id"),
+                        ["confirm"] = new JsonObject { ["type"] = "boolean", ["description"] = "使用者是否已明確確認刪除" },
+                    },
+                    ["required"] = new JsonArray("id", "confirm"),
                 },
             },
         ];

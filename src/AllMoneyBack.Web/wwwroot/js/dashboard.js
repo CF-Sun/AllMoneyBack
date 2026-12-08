@@ -1,7 +1,7 @@
 // 首頁儀表板（US-16～US-18）：數字卡、預算使用率、主分類圓餅（支出／收入）、近 6 個月趨勢。只能看。
 (function () {
   "use strict";
-  const { api, esc, money, today, toast, accountLabel, chartColors, othersColor } = window.AMB;
+  const { api, esc, money, today, toast, accountLabel, chartColors, othersColor, signedMoney, balanceClass } = window.AMB;
   const $ = (id) => document.getElementById(id);
 
   // 月份、檢視對象放在網址參數，重新整理與上一頁都保留（D29）
@@ -125,8 +125,27 @@
     // CSP 不允許 inline style 屬性，寬度與顏色以 CSSOM 設定
     document.querySelectorAll(".budget-bar").forEach((el) => (el.style.width = `${el.dataset.w}%`));
     $("no-records").classList.toggle("hidden", t.count > 0);
+    renderBalances();
     renderPie();
     renderTrend();
+  }
+
+  // [新增] V006「我的帳戶」卡：啟用帳戶＋合計；停用帳戶合計不為 0 時另列一行，讓列出的數字加起來等於合計（D78）
+  function renderBalances() {
+    const el = $("balances");
+    const b = data.balances;
+    el.classList.toggle("hidden", !b);
+    if (!b) return (el.innerHTML = "");
+    const line = (name, v, extra = "") =>
+      `<li class="flex items-center justify-between gap-3 py-2"><span class="min-w-0 truncate text-gray-700">${name}${extra}</span><span class="shrink-0 font-semibold ${balanceClass(v)}">${signedMoney(v)}</span></li>`;
+    const rows =
+      b.accounts.map((a) => line(`<a href="/accounts/${a.id}" class="hover:underline">${esc(a.name)}</a>`, a.balance, a.isDefault ? ' <span class="text-xs text-gray-400">預設</span>' : "")).join("") +
+      (b.inactive.total !== 0 ? line(`已停用帳戶（${b.inactive.count} 個）`, b.inactive.total) : "");
+    el.innerHTML = `<div class="mb-1 flex items-baseline justify-between">
+        <h2 id="balances-title" class="font-semibold text-gray-700">我的帳戶 <span class="text-xs font-normal text-gray-400">截至今天</span></h2>
+        <a href="/settings" class="text-xs text-gray-500 hover:underline">管理</a></div>
+      <ul class="divide-y divide-gray-100 text-sm">${rows}</ul>
+      <div class="mt-1 flex items-center justify-between border-t border-gray-200 pt-2 text-sm"><span class="font-semibold text-gray-700">合計</span><span class="text-base font-bold ${balanceClass(b.total)}">${signedMoney(b.total)}</span></div>`;
   }
 
   function renderPie() {
