@@ -113,12 +113,20 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
   - 來信申請刪除（Q1，30 天內完成並回信）：主管理員核對 LINE 顯示名稱與大概註冊時間後，執行 [`delete-user.sql`](delete-user.sql)（`-v action=USER_DELETE_BY_REQUEST`）。
   - 從備份還原後重做刪除（D61）：在 Cloud Logging 查還原點之後的刪除事件（JSON log 的 `Message` 含 `Account deleted userId=`，欄位 `State.UserId`），對每個編號執行 [`delete-user-by-id.sql`](delete-user-by-id.sql)（`-v action=USER_DELETE_REDO`）。只能從 30 天內的備份還原到正式環境。
   - 回退：先把程式回退到 V004 版映像，在 Cloud SQL 建隨選備份後執行 `dotnet ef database update V004_Accounts`。已刪除的帳號不會回來；回退後網站沒有刪除帳號功能，App 不能送審。
+- 帳戶餘額與轉帳（V006_BalanceTransfer，帳戶餘額與轉帳 SA 3.3～3.5）：隨啟動時 Migration 執行，新增 `account_transfer` 表、`fund_account.opening_balance`（預設 0）、`ledger_record.transfer_id`，並以 `CREATE OR REPLACE` 更新 `amb_delete_user`（多刪轉帳）。不改既有資料，數秒內完成。
+  - **上線前**：管理員確認支出、收入都有啟用中的主分類「其他」（手續費、對帳調整會用到）；系統不會自動建，沒有時手續費與對帳會回 422「OTHER_CATEGORY_MISSING」。
+  - 部署後跑 SA 3.5 查詢確認外鍵、檢查條件與索引都在。
+  - 餘額只在 `BalanceService` 計算（期初＋收入－支出＋轉入－轉出，算到台北時間今天，未來日期不算）；轉帳另存一表，報表、預算、儀表板統計只讀 `ledger_record`，自然排除轉帳。手續費是連到轉帳的一般支出（`transfer_id`），只能從轉帳改或刪。
+  - 回退：先把程式回退到 V005 版映像，在 Cloud SQL 建隨選備份後執行 `dotnet ef database update V005_AccountDeletion`。轉帳、期初餘額與手續費連結會備份到 `zz_v006_*`（只保留最近一次，V007 刪除），手續費紀錄留下變成一般支出。
+  - 原訂 V006 刪舊備份表順延為 V007（一併刪 `zz_v006_*`），本次未做：`zz_v003_txn_category` 要 2026-12-18 之後才能刪。
 - Migrator（舊 SQLite 匯入）：全部紀錄掛到主管理員目前的預設帳戶（沒有就建「現金」），報告多 `DefaultAccount`，比對鍵多 `account:{帳戶名稱}`。
 
 ## 與 SA 規格的差異
 
 - 隱私權政策與刪除帳號 3.3 第 4b 段：空資料庫跑 V004 時，`ACCOUNT_CONVERT` 的 `before_data` 是 NULL、`after_data.groups` 是 JSON `null`，原文的 `jsonb_each` 會報「cannot call jsonb_each on a non-object」，刪除整批失敗。改成只處理型別是物件的欄位（`jsonb_typeof = 'object'`），其餘不動。
 - 隱私權政策與刪除帳號 4.5：刪除頁的 Model 維持 `AppUser`（讓已開通者能套 `_Layout`），刪除頁的內容放 `ViewData["Deletion"]`（`DeletionPageModel`）。
+
+- 帳戶餘額與轉帳 3.3：唯一索引 `ux_record_transfer_fee` 建成 `(transfer_id, owner_user_id) WHERE transfer_id IS NOT NULL`（SA 只有 `transfer_id`）。理由同子帳戶 3.3：EF 會替複合外鍵 `fk_record_transfer` 要求同欄位索引，合併後模型與 Migration 一致，「一筆轉帳最多一筆手續費」的效果相同。
 
 - 子帳戶 3.3：`ix_record_account` 建成 `(account_id, owner_user_id)` 而非只有 `account_id`。EF 會替複合外鍵 `fk_record_account` 自動要求同欄位的索引，合併成一個可讓模型與 Migration 一致（`migrations has-pending-model-changes` 無差異），也涵蓋刪除帳戶時的外鍵檢查。
 - 子帳戶 4.2：沒帶 `accountId` 時沿用既有模型驗證，`errors` 的鍵名是 `AccountId`（與 `MainCategoryId` 等既有欄位同一套），訊息為「請選擇帳戶」。

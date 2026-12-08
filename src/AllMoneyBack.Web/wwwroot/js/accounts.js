@@ -28,9 +28,9 @@
     // [新增] V006：期初、目前餘額（負數紅字）與「明細」「對帳」「期初餘額」（5.7）
     const balance = `<div class="flex flex-wrap items-center gap-x-1 gap-y-1 pb-1.5 pl-10 pr-1 text-xs">
       <span class="mr-auto text-gray-500">期初 <span class="${balanceClass(a.openingBalance)}">${signedMoney(a.openingBalance)}</span> · 目前 <strong class="${balanceClass(a.balance)}">${signedMoney(a.balance)}</strong></span>
-      <a href="/accounts/${a.id}" class="flex h-8 items-center rounded-full px-2.5 font-semibold text-gray-600 hover:bg-gray-100">明細</a>
-      ${a.isActive ? '<button type="button" class="reconcile-btn h-8 rounded-full px-2.5 font-semibold text-gray-600 hover:bg-gray-100">對帳</button>' : ""}
-      <button type="button" class="opening-btn h-8 rounded-full px-2.5 font-semibold text-gray-600 hover:bg-gray-100">期初餘額</button>
+      <a href="/accounts/${a.id}" class="flex h-8 items-center rounded-full px-2.5 whitespace-nowrap font-semibold text-gray-600 hover:bg-gray-100">明細</a>
+      ${a.isActive ? '<button type="button" class="reconcile-btn h-8 rounded-full px-2.5 whitespace-nowrap font-semibold text-gray-600 hover:bg-gray-100">對帳</button>' : ""}
+      <button type="button" class="opening-btn h-8 rounded-full px-2.5 whitespace-nowrap font-semibold text-gray-600 hover:bg-gray-100">期初餘額</button>
     </div>`;
     return `<li class="py-0.5" data-id="${a.id}"><div class="flex items-center gap-1 py-1.5">
       ${moveBtns(i, accounts.length)}
