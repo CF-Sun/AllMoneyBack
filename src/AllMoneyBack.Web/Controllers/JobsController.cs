@@ -21,8 +21,8 @@ public class JobsController(JobRunner runner, IServiceProvider services, ILogger
             "backup" => async c => await services.GetRequiredService<BackupJob>().RunAsync(c),
             "purge-trash" => async c =>
             {
-                var (records, events) = await services.GetRequiredService<RecordService>().PurgeAsync(c);
-                return $"purged {records} records, {events} webhook events";
+                var (records, transfers, events) = await services.GetRequiredService<RecordService>().PurgeAllAsync(c);
+                return $"purged {records} records, {transfers} transfers, {events} webhook events";
             },
             "push-daily" => async c => await services.GetRequiredService<PushJobs>().DailyAsync(c),
             "push-monthly" => async c => await services.GetRequiredService<PushJobs>().MonthlyAsync(c),

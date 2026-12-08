@@ -96,3 +96,57 @@ public class RoleRequest
 {
     public string? Role { get; set; }
 }
+
+/// <summary>[新增] V006：POST /api/accounts（名稱＋選填期初餘額）</summary>
+public class AccountCreateRequest
+{
+    public string? Name { get; set; }
+
+    [Range(-9_999_999_999L, 9_999_999_999L, ErrorMessage = "需為 −9,999,999,999～9,999,999,999 的整數")]
+    public long? OpeningBalance { get; set; }
+}
+
+/// <summary>[新增] V006：PATCH /api/accounts/{id}/opening-balance</summary>
+public class OpeningBalanceRequest
+{
+    [Required(ErrorMessage = "期初餘額需為 −9,999,999,999～9,999,999,999 的整數")]
+    [Range(-9_999_999_999L, 9_999_999_999L, ErrorMessage = "需為 −9,999,999,999～9,999,999,999 的整數")]
+    public long? OpeningBalance { get; set; }
+}
+
+/// <summary>[新增] V006：POST /api/accounts/{id}/reconcile（D80）</summary>
+public class ReconcileRequest
+{
+    [Required(ErrorMessage = "實際餘額需為整數")]
+    [Range(-9_999_999_999L, 9_999_999_999L, ErrorMessage = "實際餘額需為整數")]
+    public long? ActualBalance { get; set; }
+
+    [Required(ErrorMessage = "缺少目前餘額，請重新整理後再試")]
+    public long? ExpectedBalance { get; set; }
+}
+
+/// <summary>[新增] V006：POST/PUT /api/transfers（沒有 owner 欄位，一律為登入者）</summary>
+public class TransferRequest
+{
+    [Required(ErrorMessage = "必填")]
+    public string? Date { get; set; }
+
+    [Required(ErrorMessage = "必填")]
+    [Range(1, 99_999_999, ErrorMessage = "金額需為 1～99,999,999 的正整數（單位：元）")]
+    public int? Amount { get; set; }
+
+    [Required(ErrorMessage = "請選擇轉出帳戶")]
+    public int? FromAccountId { get; set; }
+
+    [Required(ErrorMessage = "請選擇轉入帳戶")]
+    public int? ToAccountId { get; set; }
+
+    [Range(0, 99_999_999, ErrorMessage = "手續費需為 0～99,999,999 的整數")]
+    public int? Fee { get; set; }
+
+    [StringLength(200, ErrorMessage = "最多 200 字")]
+    public string? Note { get; set; }
+
+    /// <summary>PUT 用：xmin 版本</summary>
+    public string? Version { get; set; }
+}

@@ -7,7 +7,7 @@ using AllMoneyBack.Core.Time;
 
 namespace AllMoneyBack.Core.Chat;
 
-public record ToolResult(string Content, bool IsError, RecordDto? Added = null);
+public record ToolResult(string Content, bool IsError, RecordDto? Added = null, TransferDto? AddedTransfer = null);
 
 /// <summary>
 /// 執行 Claude 工具呼叫。擁有者一律為建構時的使用者（SA 2.4）：
@@ -19,7 +19,8 @@ public class ChatToolExecutor(
     CategoryTree tree,
     RecordService records,
     BudgetService budget,
-    IReadOnlyList<FundAccount>? accounts = null)
+    IReadOnlyList<FundAccount>? accounts = null,
+    TransferService? transfers = null)
 {
     /// <summary>[新增] 本人全部帳戶（含停用）。工具只會在這份清單中比對，不會碰到別人的帳戶</summary>
     private readonly IReadOnlyList<FundAccount> _accounts = accounts ?? [];
@@ -40,6 +41,9 @@ public class ChatToolExecutor(
                 "update_record" => await UpdateAsync(input, ct),
                 "delete_record" => await DeleteAsync(input, ct),
                 "query_records" => await QueryAsync(input, ct),
+                "add_transfer" => await AddTransferAsync(input, ct),
+                "query_transfers" => await QueryTransfersAsync(input, ct),
+                "delete_transfer" => await DeleteTransferAsync(input, ct),
                 _ => Error($"未知工具：{name}"),
             };
         }
@@ -249,6 +253,126 @@ public class ChatToolExecutor(
             records = rows.Select(Brief),
         });
     }
+
+    // ───────────── [新增] 轉帳（SA 帳戶餘額與轉帳 4.9、T11～T14）─────────────
+
+    private TransferService Transfers => transfers ?? throw new ToolInputException("目前無法記轉帳");
+
+    private async Task<ToolResult> AddTransferAsync(JsonObject input, CancellationToken ct)
+    {
+        var fromName = Str(input, "from_account");
+        var toName = Str(input, "to_account");
+        if (fromName is null || toName is null)
+            throw new ToolInputException($"缺少{(fromName is null ? "轉出" : "轉入")}帳戶。請問要從哪個帳戶轉到哪個帳戶？");
+        var from = ResolveTransferAccount(fromName);
+        var to = ResolveTransferAccount(toName);
+        if (from.Id == to.Id) throw new ToolInputException("轉出與轉入帳戶不能相同。請問要從哪個帳戶轉到哪個帳戶？");
+
+        var t = await Transfers.CreateAsync(me, new TransferInput
+        {
+            Date = ParseDate(Str(input, "date")),
+            Amount = Int(input, "amount") ?? throw new ToolInputException("缺少金額"),
+            FromAccountId = from.Id,
+            ToAccountId = to.Id,
+            Fee = Int(input, "fee"),
+            Note = Str(input, "note"),
+        }, source, ct);
+        if (t.Fee is not null) await budget.CheckAsync(me, ct); // 手續費是支出（D75）
+
+        return new ToolResult(JsonSerializer.Serialize(new
+        {
+            ok = true,
+            transfer = BriefTransfer(t),
+            defaults_applied = new { date = !input.ContainsKey("date") },
+        }, JsonOpts), false, null, t);
+    }
+
+    private async Task<ToolResult> QueryTransfersAsync(JsonObject input, CancellationToken ct)
+    {
+        IReadOnlyCollection<int>? accountIds = null;
+        if (Str(input, "account") is { } accountName)
+        {
+            var key = AccountService.MatchKey(accountName);
+            accountIds = _accounts.Where(a => AccountService.MatchKey(a.Name) == key).Select(a => a.Id).ToList();
+            if (accountIds.Count == 0) throw new ToolInputException($"找不到帳戶「{accountName}」。你的帳戶有：{Names(_accounts.Select(a => a.Name))}");
+        }
+
+        var filter = new TransferFilter
+        {
+            From = ParseDate(Str(input, "from")),
+            To = ParseDate(Str(input, "to")),
+            AccountIds = accountIds,
+            Keyword = Str(input, "keyword"),
+            Limit = Math.Clamp(Int(input, "limit") ?? 20, 1, 200),
+        };
+        var rows = await Transfers.QueryAsync(me, filter, ct);
+        var (count, total) = await Transfers.SummarizeAsync(me, filter, ct);
+        return Ok(new
+        {
+            ok = true,
+            count,
+            total_amount = total,
+            returned = rows.Count,
+            truncated = count > rows.Count,
+            transfers = rows.Select(BriefTransfer),
+        });
+    }
+
+    private async Task<ToolResult> DeleteTransferAsync(JsonObject input, CancellationToken ct)
+    {
+        var id = Guid.TryParse(Str(input, "id"), out var g) ? g : throw new ToolInputException("找不到該筆轉帳");
+        var confirm = input["confirm"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        if (!confirm)
+        {
+            var t = await Transfers.GetOwnAsync(me, id, ct) ?? throw new ToolInputException("找不到該筆轉帳");
+            return Ok(new
+            {
+                ok = false,
+                requires_confirmation = true,
+                transfer = BriefTransfer(t),
+                instruction = "請向使用者展示這筆轉帳（含手續費）並詢問是否確認刪除；使用者同意後再以 confirm=true 重新呼叫。",
+            });
+        }
+
+        TransferDto deleted;
+        try
+        {
+            deleted = await Transfers.SoftDeleteAsync(me, id, source, ct);
+        }
+        catch (AppException ex) when (ex.Code == ErrorCodes.NotFound)
+        {
+            throw new ToolInputException("找不到該筆轉帳");
+        }
+
+        if (deleted.Fee is not null) await budget.CheckAsync(me, ct);
+        return Ok(new { ok = true, deleted = BriefTransfer(deleted), note = "已連同手續費移至垃圾桶，30 天內可於網站復原" });
+    }
+
+    /// <summary>
+    /// 轉帳帳戶比對（T12）：完全相符本人帳戶（D35）；對不到、只對到停用帳戶 → 錯誤，Claude 必須反問，不寫入。
+    /// 兩邊都必須是使用者的帳戶，對不到時提示「若是支出請改用 add_record」。
+    /// </summary>
+    public FundAccount ResolveTransferAccount(string name)
+    {
+        var key = AccountService.MatchKey(name);
+        var active = Names(_accounts.Where(a => a.IsActive).OrderBy(a => a.SortOrder).ThenBy(a => a.Id).Select(a => a.Name));
+        var hit = _accounts.FirstOrDefault(a => AccountService.MatchKey(a.Name) == key);
+        if (hit is null)
+            throw new ToolInputException($"找不到帳戶「{name}」。轉帳的兩邊都必須是你的帳戶，你的帳戶有：{active}。如果這是一筆支出，請改用 add_record；不確定時請反問使用者。");
+        if (!hit.IsActive) throw new ToolInputException($"帳戶「{hit.Name}」已停用。你的帳戶有：{active}。請問要從哪個帳戶轉到哪個帳戶？");
+        return hit;
+    }
+
+    public static object BriefTransfer(TransferDto t) => new
+    {
+        id = t.Id,
+        date = t.Date,
+        amount = t.Amount,
+        from = t.FromAccount.Name,
+        to = t.ToAccount.Name,
+        fee = t.Fee?.Amount,
+        note = t.Note,
+    };
 
     /// <summary>主分類名稱 → 該形式啟用中的主分類（不分大小寫）；對不到或已停用就回錯誤讓 Claude 重問</summary>
     private MainCategoryDto ResolveActiveMain(TxnType type, string name)

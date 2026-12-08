@@ -39,6 +39,9 @@ public record DashboardDto(
     public int? AccountId { get; init; }
 
     public AccountRef? Account { get; init; }
+
+    /// <summary>[新增] V006：「我的帳戶」卡，只有 scope=me（D78）；其他情況 null（A1）</summary>
+    public DashboardBalances? Balances { get; init; }
 }
 
 /// <summary>首頁儀表板（US-16～US-18，SA 4.1）。統計與報表共用 LedgerStats，不快取。</summary>
@@ -112,6 +115,7 @@ public partial class DashboardService(IAppDb db, LedgerStats stats, UserService 
         {
             AccountId = account?.Id,
             Account = account,
+            Balances = scope == ReportScope.Me ? await new BalanceService(db, new AuditService(db), time).DashboardAsync(me, ct) : null,
         };
     }
 

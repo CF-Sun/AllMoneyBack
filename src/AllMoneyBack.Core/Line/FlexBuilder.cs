@@ -59,6 +59,51 @@ public static class FlexBuilder
         };
     }
 
+    /// <summary>[新增] V006 轉帳卡片（T15）：金額灰黑色不加正負號；列日期、轉出、轉入、手續費（有才列）、備註（有才列）；只有「刪除」</summary>
+    public static JsonObject TransferCard(string title, TransferDto t)
+    {
+        var amountText = Money(t.Amount);
+        var rows = new JsonArray
+        {
+            Row("日期", t.Date),
+            Row("轉出", AccountService.Label(t.FromAccount)),
+            Row("轉入", AccountService.Label(t.ToAccount)),
+        };
+        if (t.Fee is not null) rows.Add(Row("手續費", Money(t.Fee.Amount)));
+        if (!string.IsNullOrEmpty(t.Note)) rows.Add(Row("備註", t.Note));
+
+        var alt = $"{title} {t.Date} {TransferService.Label(t)} {amountText}";
+        return new JsonObject
+        {
+            ["type"] = "flex",
+            ["altText"] = alt.Length > 400 ? alt[..400] : alt,
+            ["contents"] = new JsonObject
+            {
+                ["type"] = "bubble",
+                ["size"] = "kilo",
+                ["body"] = new JsonObject
+                {
+                    ["type"] = "box",
+                    ["layout"] = "vertical",
+                    ["spacing"] = "sm",
+                    ["contents"] = new JsonArray
+                    {
+                        new JsonObject { ["type"] = "text", ["text"] = title, ["weight"] = "bold", ["size"] = "sm", ["color"] = "#6b7280" },
+                        new JsonObject { ["type"] = "text", ["text"] = amountText, ["weight"] = "bold", ["size"] = "xxl", ["color"] = "#374151" },
+                        new JsonObject { ["type"] = "box", ["layout"] = "vertical", ["spacing"] = "xs", ["margin"] = "md", ["contents"] = rows },
+                    },
+                },
+                ["footer"] = new JsonObject
+                {
+                    ["type"] = "box",
+                    ["layout"] = "horizontal",
+                    ["spacing"] = "sm",
+                    ["contents"] = new JsonArray { Button("刪除", "刪掉剛剛那筆轉帳") },
+                },
+            },
+        };
+    }
+
     private static JsonObject Button(string label, string text) => new()
     {
         ["type"] = "button",

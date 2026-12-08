@@ -23,16 +23,21 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
             var rows = await db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory)
                 .Where(r => r.OwnerUserId == u.Id && r.DeletedAt == null && r.RecordDate == today)
                 .OrderBy(r => r.CreatedAt).ToListAsync(ct);
-            if (await line.PushTextAsync(u.LineUserId, DailyText(today, rows), ct)) sent++;
+            var transfers = await db.Transfers.CountAsync(t => t.UserId == u.Id && t.DeletedAt == null && t.TransferDate == today, ct);
+            if (await line.PushTextAsync(u.LineUserId, DailyText(today, rows, transfers), ct)) sent++;
         }
 
         return $"daily push {sent}/{users.Count}";
     }
 
-    public static string DailyText(DateOnly date, IReadOnlyList<LedgerRecord> rows)
+    /// <summary>[調整] V006（D75）：當天有轉帳時加「另有轉帳 N 筆」；只有轉帳時第一行改「今日沒有收支紀錄，另有轉帳 N 筆」</summary>
+    public static string DailyText(DateOnly date, IReadOnlyList<LedgerRecord> rows, int transferCount = 0)
     {
         var d = DateRange.Fmt(date);
-        if (rows.Count == 0) return $"📋 {d} 今日沒有任何記帳紀錄。別忘了記帳喔！";
+        if (rows.Count == 0)
+            return transferCount > 0
+                ? $"📋 {d} 今日沒有收支紀錄，另有轉帳 {transferCount} 筆"
+                : $"📋 {d} 今日沒有任何記帳紀錄。別忘了記帳喔！";
 
         var expense = rows.Where(r => r.TxnType == TxnType.Expense).Sum(r => (long)r.Amount); // [調整] BUG-07 long
         var income = rows.Where(r => r.TxnType == TxnType.Income).Sum(r => (long)r.Amount); // [調整] BUG-07 long
@@ -48,6 +53,7 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
         }
 
         if (rows.Count > 10) sb.Append($"\n…等共 {rows.Count} 筆");
+        if (transferCount > 0) sb.Append($"\n另有轉帳 {transferCount} 筆");
         return sb.ToString();
     }
 

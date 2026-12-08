@@ -6,7 +6,11 @@ using Microsoft.Extensions.Logging;
 
 namespace AllMoneyBack.Core.Chat;
 
-public record ChatResult(string Reply, IReadOnlyList<RecordDto> AddedRecords);
+public record ChatResult(string Reply, IReadOnlyList<RecordDto> AddedRecords)
+{
+    /// <summary>[新增] V006：本輪新增的轉帳（LINE 轉帳卡片用）</summary>
+    public IReadOnlyList<TransferDto> AddedTransfers { get; init; } = [];
+}
 
 public class ChatOptions
 {
@@ -26,6 +30,7 @@ public class ChatService(
     RecordService records,
     BudgetService budget,
     AccountService accounts,
+    TransferService transfers,
     AppTime time,
     ChatOptions options,
     ILogger<ChatService> logger)
@@ -46,7 +51,7 @@ public class ChatService(
         var myAccounts = await accounts.SnapshotAsync(user.Id, ct);
         var system = ChatTools.SystemPrompt(time.Today, tree, myAccounts);
         var tools = ChatTools.Build(tree);
-        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts);
+        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts, transfers);
 
         var past = await history.LoadAsync(user.Id, channel, ct);
         var newMessages = new List<StoredMessage> { new("user", JsonValue.Create(userText)!, "turn") };
@@ -55,6 +60,7 @@ public class ChatService(
         messages.Add(Message("user", JsonValue.Create(userText)!));
 
         var added = new List<RecordDto>();
+        var addedTransfers = new List<TransferDto>();
         try
         {
             var response = await claude.CreateMessageAsync(Request(system, tools, messages), ct);
@@ -64,10 +70,10 @@ public class ChatService(
                 if (iterations >= MaxToolIterations)
                 {
                     // [調整] BUG-02：達上限時不存最後一則 tool_use（沒有對應的 tool_result 會讓下一輪 API 回 400），改存明確提示
-                    var capped = EnsureAccountMentioned(StepLimitReply(added.Count), added);
+                    var capped = EnsureTransferMentioned(EnsureAccountMentioned(StepLimitReply(added.Count + addedTransfers.Count), added), addedTransfers);
                     newMessages.Add(new StoredMessage("assistant", JsonValue.Create(capped)!, "part"));
                     await history.AppendAsync(user.Id, channel, newMessages, ct);
-                    return new ChatResult(capped, added);
+                    return new ChatResult(capped, added) { AddedTransfers = addedTransfers };
                 }
 
                 iterations++;
@@ -79,6 +85,7 @@ public class ChatService(
                     var input = block["input"] as JsonObject ?? [];
                     var result = await executor.RunAsync(name, input, ct);
                     if (result.Added is not null) added.Add(result.Added);
+                    if (result.AddedTransfer is not null) addedTransfers.Add(result.AddedTransfer);
                     results.Add(new JsonObject
                     {
                         ["type"] = "tool_result",
@@ -99,10 +106,10 @@ public class ChatService(
             var finalContent = response["content"]?.AsArray() ?? [];
             var text = ExtractText(finalContent);
             if (string.IsNullOrEmpty(text)) text = "（已完成）";
-            text = EnsureAccountMentioned(text, added);
+            text = EnsureTransferMentioned(EnsureAccountMentioned(text, added), addedTransfers);
             newMessages.Add(new StoredMessage("assistant", finalContent.DeepClone(), "part"));
             await history.AppendAsync(user.Id, channel, newMessages, ct);
-            return new ChatResult(text, added);
+            return new ChatResult(text, added) { AddedTransfers = addedTransfers };
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -110,7 +117,7 @@ public class ChatService(
             // 用戶端斷線時不攔截：不回應、不存未成對的訊息。
             records.DiscardChanges();
             logger.LogError(ex, "Chat failed for user {UserId}", user.Id);
-            var friendly = FailureReply(ex, added.Count);
+            var friendly = FailureReply(ex, added.Count + addedTransfers.Count);
 
             // 保留使用者訊息與錯誤回覆，維持上下文一致（tool_use 未完成的中間訊息不保存，避免不成對）
             try
@@ -123,7 +130,7 @@ public class ChatService(
                 logger.LogWarning(saveEx, "Failed to save chat history");
             }
 
-            return new ChatResult(friendly, added);
+            return new ChatResult(friendly, added) { AddedTransfers = addedTransfers };
         }
     }
 
@@ -135,6 +142,16 @@ public class ChatService(
         var missing = added.Select(r => r.Account.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct()
             .Where(n => !reply.Contains($"【{n}】", StringComparison.Ordinal)).ToList();
         return missing.Count == 0 ? reply : reply + "\n已記到" + string.Join("、", missing.Select(n => $"【{n}】"));
+    }
+
+    /// <summary>
+    /// [新增] V006（T14）：本輪每筆新增的轉帳，若回覆不含「{轉出} → {轉入}」，在末尾補「已記轉帳：{轉出} → {轉入} {金額}」
+    /// </summary>
+    public static string EnsureTransferMentioned(string reply, IReadOnlyList<TransferDto> added)
+    {
+        var missing = added.Where(t => !reply.Contains(TransferService.Label(t), StringComparison.Ordinal))
+            .Select(t => $"已記轉帳：{TransferService.Label(t)} {Line.FlexBuilder.Money(t.Amount)}").ToList();
+        return missing.Count == 0 ? reply : reply + "\n" + string.Join("\n", missing);
     }
 
     /// <summary>[新增] BUG-02：工具步驟達上限時的回覆，附本輪已記筆數</summary>

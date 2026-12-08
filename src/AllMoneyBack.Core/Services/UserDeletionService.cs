@@ -8,10 +8,20 @@ using Microsoft.Extensions.Logging;
 namespace AllMoneyBack.Core.Services;
 
 /// <summary>刪除前顯示給本人的各類筆數（開頁當下的數字，C3）</summary>
-public record DeletionSummary(int Records, int TrashRecords, int Accounts, int ChatMessages, int BudgetAlerts, bool HasSetting);
+public record DeletionSummary(int Records, int TrashRecords, int Accounts, int ChatMessages, int BudgetAlerts, bool HasSetting)
+{
+    /// <summary>[新增] V006：轉帳筆數（含垃圾桶）</summary>
+    public int Transfers { get; init; }
+}
 
 /// <summary>amb_delete_user 回傳的實際刪除筆數</summary>
-public record DeletionResult(long Records, long TrashRecords, long Accounts, long ChatMessages, long BudgetAlerts);
+public record DeletionResult(long Records, long TrashRecords, long Accounts, long ChatMessages, long BudgetAlerts)
+{
+    /// <summary>[新增] V006（D84）</summary>
+    public long Transfers { get; init; }
+
+    public long TrashTransfers { get; init; }
+}
 
 /// <summary>
 /// [新增] 自行刪除帳號（US-38，隱私權政策與刪除帳號 SA 8.1）。
@@ -41,7 +51,8 @@ public class UserDeletionService(IAppDb db, ILogger<UserDeletionService> logger)
         var chats = await db.ChatMessages.CountAsync(c => c.UserId == userId, ct);
         var alerts = await db.BudgetAlerts.CountAsync(b => b.UserId == userId, ct);
         var setting = await db.UserSettings.AnyAsync(s => s.UserId == userId, ct);
-        return new DeletionSummary(records, trash, accounts, chats, alerts, setting);
+        var transfers = await db.Transfers.CountAsync(t => t.UserId == userId, ct);
+        return new DeletionSummary(records, trash, accounts, chats, alerts, setting) { Transfers = transfers };
     }
 
     /// <summary>
