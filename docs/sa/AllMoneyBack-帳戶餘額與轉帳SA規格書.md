@@ -26,12 +26,12 @@
 | 對話記帳 | 新工具 `add_transfer`、`query_transfers`、`delete_transfer`；帳戶比對沿用子帳戶規格 D35 完全相符；對不到就反問；回覆一定有「郵局 → 現金」，缺少時伺服器補上 | 47 |
 | 資料表異動 | Migration **V006_BalanceTransfer**：加欄位、建表、更新刪除帳號函式 `amb_delete_user`；不改任何既有紀錄，驗證收支筆數與金額前後完全相同，不符就整批回滾 | 全部 |
 
-### 0.2 待 PM 補充
+### 0.2 待 PM 補充（Q1、Q2 均已於 2026-12-08 確認）
 
 | 題號 | 問題 | 為什麼要問 | SA 建議（本規格先照建議設計） |
 |---|---|---|---|
 | Q1 | 紀錄頁「記錄人」選「全部人」時，要不要顯示**自己的**轉帳？ | 紀錄頁的記錄人預設就是「全部人」。照 US-45-5 字面「全部人不顯示轉帳」，使用者記完轉帳回到紀錄頁會看不到剛記的那筆，以為沒存到 | **已確認（CfSun 2026-12-08）：顯示自己的轉帳，別人的永遠不顯示**。只是自己的資料，不違反 A1；「全部人合計」的報表、儀表板仍然不含轉帳。若選「不顯示」，只要改前端一個條件（8.1 `records.js`），API 不用改 |
-| Q2 | 隱私權政策頁要不要補一句「帳戶餘額與轉帳只有你自己看得到」？ | 政策頁第 36 行寫「你的帳戶、預算與推播設定只有你自己看得到」，新增餘額與轉帳後要說清楚範圍；政策文字有法律責任，SA 不能代替營運者決定 | 改成「你的帳戶餘額、轉帳、預算與推播設定只有你自己看得到」，資料類型表加「帳戶期初餘額與帳戶間轉帳」。需 CfSun 確認文字 |
+| Q2 | 隱私權政策頁要不要補一句「帳戶餘額與轉帳只有你自己看得到」？ | 政策頁第 36 行寫「你的帳戶、預算與推播設定只有你自己看得到」，新增餘額與轉帳後要說清楚範圍；政策文字有法律責任，SA 不能代替營運者決定 | **已確認（CfSun 2026-12-08）**：改成「你的帳戶餘額、轉帳、預算與推播設定只有你自己看得到」，資料類型表加「帳戶期初餘額與帳戶間轉帳」 |
 
 PM 清單第 6 節「待 SA 確認」6 項的回覆：
 
@@ -1074,7 +1074,7 @@ POST、PUT、PATCH 回單一帳戶時也帶這三個欄位。
 | CSV | `Core/Services/ReportService.cs` | `CsvHeader` 加兩欄；scope=me 時合併轉帳列（D74）；`PureLogicTests` 的標題斷言更新 |
 | 推播 | `Core/Jobs/PushJobs.cs` | `DailyText(date, rows, transferCount)`（D75） |
 | 刪除帳號 | `Core/Services/UserDeletionService.cs`、`Views/AccountDeletion/Delete.cshtml`、`Views/Policy/AccountDeletion.cshtml` | `DeletionSummary`／`DeletionResult` 加 `Transfers`；頁面列出「N 筆轉帳（含垃圾桶）」；說明頁刪除範圍加「帳戶間轉帳」 |
-| 政策頁 | `Views/Policy/Privacy.cshtml` | 依 Q2（CfSun 確認後）：資料類型加「帳戶期初餘額與帳戶間轉帳」；「只有你自己看得到」句加「帳戶餘額、轉帳」 |
+| 政策頁 | `Views/Policy/Privacy.cshtml` | 依 Q2（CfSun 2026-12-08 已確認）：資料類型加「帳戶期初餘額與帳戶間轉帳」；「只有你自己看得到」句加「帳戶餘額、轉帳」 |
 | 對話 | `Core/Chat/ChatTools.cs`、`ChatToolExecutor.cs`、`ChatService.cs` | 提示詞規則 12（T11）；3 支新工具（4.9）；`ResolveAccount` 共用；`ChatToolExecutor` 建構時多收 `TransferService`；`ToolResult` 加 `AddedTransfer`；`ChatResult.AddedTransfers`；`EnsureTransferMentioned`（T14）；手續費錯誤訊息 |
 | LINE | `Core/Line/FlexBuilder.cs`、`Web/Controllers/LineWebhookController.cs` | `TransferCard`（T15）；卡片合計最多 3 張 |
 | API | 新 `Web/Controllers/Api/TransfersApiController.cs`；`AccountsApiController`、`RecordsApiController`（垃圾桶、還原轉帳）、`ApiModels.cs` | `TransferRequest`（`[Required]` 各欄位；數字用 `int?`／`long?`，小數與非數字字串由模型繫結擋成 400，與 `RecordRequest.Amount` 相同）、`OpeningBalanceRequest`、`ReconcileRequest` |
