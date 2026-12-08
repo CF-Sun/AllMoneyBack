@@ -1,7 +1,7 @@
 // 帳務紀錄：列表／月曆、篩選（含記錄人）、新增／編輯／刪除（只限自己的紀錄）
 (function () {
   "use strict";
-  const { api, esc, money, pad, today, uuid, toast, ownerLabel, lookupLabel, accountLabel, me } = window.AMB;
+  const { api, esc, money, pad, today, uuid, toast, ownerLabel, lookupLabel, accountLabel, transferLabel, me } = window.AMB;
   const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
   const TYPE_LABEL = { expense: "支出", income: "收入" };
 
@@ -16,6 +16,7 @@
     account: "", // 帳戶篩選（只在記錄人＝自己時有效，C2）
     accounts: [], // 自己的帳戶（含停用）：[{ id, name, sortOrder, isActive, isDefault }]
     records: [],
+    transfers: [], // [新增] V006：自己的轉帳（只在 showTransfers() 時載入）
     tree: [], // 主／子分類樹（含停用）：[{ id, type, name, sortOrder, isActive, subs: [...] }]
     users: [],
     selectedDay: null,
@@ -80,6 +81,20 @@
     $("f-sub").value = state.sub;
   }
 
+  // [新增] V006 轉帳顯示條件集中在這裡（SA 帳戶餘額與轉帳 2.5、P3、Q1）：
+  // 記錄人是自己或全部人（只顯示自己的轉帳，別人的永遠不顯示），而且沒有選主分類或子分類（轉帳沒有分類）
+  function showTransfers() {
+    return (state.owner === "" || state.owner === String(me)) && !state.main && !state.sub;
+  }
+
+  async function loadTransfers() {
+    if (!showTransfers()) return [];
+    const { from, to } = range();
+    const p = new URLSearchParams({ from, to });
+    if (state.account && state.owner === String(me)) p.set("accountId", state.account);
+    return (await api("GET", `/api/transfers?${p}`)).items;
+  }
+
   async function load() {
     state.loading = true;
     render();
@@ -90,8 +105,9 @@
     if (state.sub) p.set("subCategoryId", state.sub);
     if (state.account && state.owner === String(me)) p.set("accountId", state.account);
     try {
-      const data = await api("GET", `/api/records?${p}`);
+      const [data, transfers] = await Promise.all([api("GET", `/api/records?${p}`), loadTransfers()]);
       state.records = data.items;
+      state.transfers = transfers;
     } catch (err) {
       toast(err.message);
     }
@@ -107,19 +123,41 @@
       <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${income ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}" aria-hidden="true">${esc(badge)}</span>
       <div class="min-w-0 flex-1">
         <div class="truncate text-[15px] font-medium text-gray-900">${esc(r.note || "（無備註）")}</div>
-        <div class="truncate text-xs text-gray-500">${lookupLabel(r.mainCategory)}${r.subCategory ? `／${lookupLabel(r.subCategory)}` : ""} · ${accountLabel(r.account)}${src} · ${ownerLabel(r.owner)}</div>
+        <div class="truncate text-xs text-gray-500">${r.transferId ? "轉帳手續費 · " : ""}${lookupLabel(r.mainCategory)}${r.subCategory ? `／${lookupLabel(r.subCategory)}` : ""} · ${accountLabel(r.account)}${src} · ${ownerLabel(r.owner)}</div>
       </div>
       <div class="shrink-0 text-right text-[15px] font-semibold ${income ? "text-green-600" : "text-gray-900"}">${income ? "+" : "-"}${money(r.amount)}</div>
       ${
-        r.canEdit
+        r.canEdit && !r.transferId
           ? `<button type="button" class="delete-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500" aria-label="刪除" data-id="${r.id}">${AMBIcon("trash", "h-[18px] w-[18px]")}</button>`
           : '<span class="w-11 shrink-0"></span>'
       }
     </div>`;
   }
 
-  function rowsCard(rows) {
-    return `<div class="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-surface shadow-sm">${rows.map(rowHtml).join("")}</div>`;
+  // [新增] V006 轉帳列（P1）：⇄ 圖示、中性灰色、標題「郵局 → 現金」、金額不加正負號；選了帳戶時標「轉出／轉入」
+  function transferRowHtml(t) {
+    const dir = t.direction === "in" ? " · 轉入" : t.direction === "out" ? " · 轉出" : "";
+    const src = t.source === "line" ? " · LINE" : t.source === "web_chat" ? " · 對話" : "";
+    const fee = t.fee ? ` · 手續費 ${money(t.fee.amount)}` : "";
+    return `<div class="transfer-row flex cursor-pointer items-center gap-3 py-2.5 pl-4 pr-2 transition-colors hover:bg-gray-50 active:bg-gray-100" data-tid="${t.id}" role="button" tabindex="0" aria-label="${esc(t.date)} 轉帳 ${esc(t.fromAccount.name)} 到 ${esc(t.toAccount.name)} ${money(t.amount)}">
+      <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500" aria-hidden="true">${AMBIcon("arrows-right-left", "h-[18px] w-[18px]")}</span>
+      <div class="min-w-0 flex-1">
+        <div class="truncate text-[15px] font-medium text-gray-900">${transferLabel(t)}</div>
+        <div class="truncate text-xs text-gray-500">轉帳${dir}${fee}${t.note ? ` · ${esc(t.note)}` : ""}${src}</div>
+      </div>
+      <div class="shrink-0 text-right text-[15px] font-semibold text-gray-500">${money(t.amount)}</div>
+      <button type="button" class="transfer-delete-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500" aria-label="刪除轉帳" data-tid="${t.id}">${AMBIcon("trash", "h-[18px] w-[18px]")}</button>
+    </div>`;
+  }
+
+  // 收支紀錄與轉帳合併顯示：同一天依建立時間新到舊
+  function rowsCard(rows, transfers = []) {
+    const items = [...rows.map((r) => ({ k: "r", t: r.createdAt, v: r })), ...transfers.map((t) => ({ k: "t", t: t.createdAt, v: t }))].sort((a, b) =>
+      a.t > b.t ? -1 : a.t < b.t ? 1 : 0
+    );
+    return `<div class="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-surface shadow-sm">${items
+      .map((i) => (i.k === "r" ? rowHtml(i.v) : transferRowHtml(i.v)))
+      .join("")}</div>`;
   }
 
   function sum(rows, type) {
@@ -147,21 +185,24 @@
   }
 
   function listHtml() {
-    if (state.records.length === 0)
+    if (state.records.length === 0 && state.transfers.length === 0)
       return `<div class="flex flex-col items-center px-6 py-16 text-center text-gray-500">
         <span class="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-400">${AMBIcon("inbox", "h-7 w-7")}</span>
         <p class="font-medium text-gray-700">本月尚無紀錄</p>
         <p class="mt-1 text-sm">點右下角「+」新增，或用對話記帳說「今天午餐120」</p></div>`;
     const groups = new Map();
-    for (const r of state.records) {
-      if (!groups.has(r.date)) groups.set(r.date, []);
-      groups.get(r.date).push(r);
-    }
+    const group = (d) => {
+      if (!groups.has(d)) groups.set(d, { rows: [], transfers: [] });
+      return groups.get(d);
+    };
+    for (const r of state.records) group(r.date).rows.push(r);
+    for (const t of state.transfers) group(t.date).transfers.push(t);
     return (
       '<div class="space-y-4">' +
       [...groups.entries()]
         .sort((a, b) => (a[0] > b[0] ? -1 : 1))
-        .map(([date, rows]) => {
+        .map(([date, { rows, transfers }]) => {
+          // 轉帳不算進當日小計（P1）
           const e = sum(rows, "expense");
           const i = sum(rows, "income");
           const wd = WEEK[new Date(date + "T00:00:00").getDay()];
@@ -172,7 +213,7 @@
                 i > 0 ? ` <span class="ml-1 font-semibold text-green-600">+${money(i)}</span>` : ""
               }</span>
             </div>
-            ${rowsCard(rows)}
+            ${rowsCard(rows, transfers)}
           </section>`;
         })
         .join("") +
@@ -191,14 +232,17 @@
       else d.expense += r.amount;
       byDay.set(r.date, d);
     }
+    const transfersByDay = new Map();
+    for (const t of state.transfers) transfersByDay.set(t.date, (transfersByDay.get(t.date) || 0) + 1);
     let cells = "";
     for (let i = 0; i < first; i++) cells += "<div></div>";
     for (let d = 1; d <= days; d++) {
       const date = `${state.year}-${pad(state.month)}-${pad(d)}`;
       const info = byDay.get(date);
+      const tn = transfersByDay.get(date) || 0;
       const sel = state.selectedDay === date;
       cells += `<button type="button" class="cal-day flex min-h-16 flex-col items-center rounded-xl border p-1 text-xs transition-colors sm:min-h-20 ${
-        sel ? "border-green-600 bg-green-50" : info ? "border-gray-200 bg-surface hover:border-green-300" : "border-transparent bg-surface/60 hover:border-gray-200"
+        sel ? "border-green-600 bg-green-50" : info || tn ? "border-gray-200 bg-surface hover:border-green-300" : "border-transparent bg-surface/60 hover:border-gray-200"
       }" data-date="${date}" aria-pressed="${sel}">
         <span class="font-medium ${sel ? "text-green-700" : "text-gray-600"}">${d}</span>
         ${
@@ -207,15 +251,16 @@
                ${info.income > 0 ? `<span class="w-full truncate text-[10px] font-semibold text-green-600 sm:text-xs">+${money(info.income)}</span>` : ""}
                <span class="text-[10px] text-gray-400">${info.count} 筆</span>`
             : ""
-        }
+        }${tn ? `<span class="text-[10px] text-gray-400">轉帳 ${tn}</span>` : ""}
       </button>`;
     }
     let detail = "";
     if (state.selectedDay) {
       const rows = state.records.filter((r) => r.date === state.selectedDay);
+      const trs = state.transfers.filter((t) => t.date === state.selectedDay);
       detail = `<section>
         <h3 class="mb-1.5 px-2 text-[13px] font-semibold text-gray-500">${state.selectedDay} 明細</h3>
-        ${rows.length === 0 ? '<p class="rounded-2xl bg-surface p-4 text-sm text-gray-500 shadow-sm">這天沒有紀錄</p>' : rowsCard(rows)}
+        ${rows.length + trs.length === 0 ? '<p class="rounded-2xl bg-surface p-4 text-sm text-gray-500 shadow-sm">這天沒有紀錄</p>' : rowsCard(rows, trs)}
       </section>`;
     }
     return `<div class="space-y-4"><div>
@@ -232,13 +277,14 @@
       .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
   }
 
-  function openForm(rec) {
+  function openForm(rec, initType) {
     const readOnly = rec && !rec.canEdit;
+    const feeLocked = !!(rec && rec.transferId && rec.canEdit); // [新增] V006 手續費紀錄：金額、日期、形式、帳戶唯讀（P4、D70）
     const idemKey = rec ? null : uuid(); // 開表單時產生，儲存失敗重試沿用同一個 key
     const f = {
       date: rec ? rec.date : today(),
       amount: rec ? String(rec.amount) : "",
-      type: rec ? rec.type : "expense",
+      type: rec ? rec.type : initType || "expense",
       mainId: rec ? rec.mainCategory.id : null,
       subId: rec && rec.subCategory ? rec.subCategory.id : null,
       note: rec ? rec.note || "" : "",
@@ -289,27 +335,31 @@
     }
 
     const dis = readOnly ? "disabled" : "";
+    const lock = readOnly || feeLocked ? "disabled" : "";
+    // 新增時表單上方切換「支出／收入／轉帳」（5.7）；轉帳會換成轉帳表單
+    const typeChoices = rec ? ["expense", "income"] : ["expense", "income", "transfer"];
     modalRoot.innerHTML = `<div class="modal scrim-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:px-4">
       <form class="sheet-in sheet-pad max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-surface px-5 pt-3 shadow-xl sm:rounded-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="form-title" novalidate>
         <div class="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 sm:hidden" aria-hidden="true"></div>
         <h2 id="form-title" class="mb-1 text-lg font-bold">${readOnly ? "紀錄明細" : rec ? "編輯紀錄" : "新增紀錄"}</h2>
         ${rec ? `<p class="mb-4 text-xs text-gray-400">記錄人：${ownerLabel(rec.owner)}${readOnly ? "（只能檢視，不能修改別人的紀錄）" : ""}</p>` : '<div class="mb-4"></div>'}
+        ${feeLocked ? '<p class="mb-4 rounded-xl bg-gray-50 p-3 text-sm text-gray-600">這筆是轉帳手續費：金額、日期、帳戶請到轉帳修改。<button type="button" class="goto-transfer ml-1 font-medium text-green-700 underline underline-offset-2">到轉帳修改</button></p>' : ""}
         <div class="space-y-4">
           <div class="grid grid-cols-2 gap-3">
             <div><label class="mb-1 block text-sm font-medium text-gray-600">日期</label>
-              <input type="date" name="date" value="${esc(f.date)}" required ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
+              <input type="date" name="date" value="${esc(f.date)}" required ${lock} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
             <div><label class="mb-1 block text-sm font-medium text-gray-600">金額（元）</label>
-              <input type="number" name="amount" inputmode="numeric" min="1" max="99999999" step="1" value="${esc(f.amount)}" placeholder="0" required ${dis}
+              <input type="number" name="amount" inputmode="numeric" min="1" max="99999999" step="1" value="${esc(f.amount)}" placeholder="0" required ${lock}
                 class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-right text-lg font-semibold focus:border-green-500 focus:outline-none" /></div>
           </div>
           <div><label class="mb-1 block text-sm font-medium text-gray-600">形式</label>
             <div class="flex gap-1 rounded-xl bg-gray-100 p-1" role="group" aria-label="形式">
-              ${["expense", "income"]
+              ${typeChoices
                 .map(
                   (t) =>
-                    `<button type="button" data-type="${t}" ${dis} aria-pressed="${f.type === t}" class="type-btn h-10 flex-1 rounded-lg text-sm font-semibold transition-colors ${
+                    `<button type="button" data-type="${t}" ${lock} aria-pressed="${f.type === t}" class="type-btn h-10 flex-1 rounded-lg text-sm font-semibold transition-colors ${
                       f.type === t ? (t === "expense" ? "bg-red-500 text-white" : "bg-green-600 text-white") : "text-gray-600"
-                    }">${TYPE_LABEL[t]}</button>`
+                    }">${t === "transfer" ? "轉帳" : TYPE_LABEL[t]}</button>`
                 )
                 .join("")}
             </div></div>
@@ -320,7 +370,7 @@
               <select name="subCategoryId" ${dis || (subChoices().length === 0 ? "disabled" : "")} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none disabled:text-gray-400">${subOptions()}</select></div>
           </div>
           <div><label class="mb-1 block text-sm font-medium text-gray-600">帳戶</label>
-            <select name="accountId" ${dis} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${accountOptions()}</select></div>
+            <select name="accountId" ${lock} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${accountOptions()}</select></div>
           <div><label class="mb-1 block text-sm font-medium text-gray-600">備註</label>
             <input type="text" name="note" maxlength="200" value="${esc(f.note)}" placeholder="如：午餐、電費" ${dis}
               class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
@@ -340,8 +390,11 @@
     if (!readOnly && !rec) form.amount.focus();
     if (readOnly) return;
 
+    form.querySelector(".goto-transfer")?.addEventListener("click", () => void openTransferById(rec.transferId, rec.date));
+
     form.querySelectorAll(".type-btn").forEach((b) =>
       b.addEventListener("click", () => {
+        if (b.dataset.type === "transfer") return openTransferForm(null);
         if (f.type === b.dataset.type) return;
         f.type = b.dataset.type;
         // 換形式時主分類與子分類都清空，並帶入該形式的第一個主分類（C5）
@@ -455,6 +508,168 @@
     });
   }
 
+  // ===== [新增] V006 轉帳表單（SA 帳戶餘額與轉帳 T1～T4、T8）=====
+  async function openTransferById(id, date) {
+    let t = state.transfers.find((x) => x.id === id);
+    if (!t) {
+      try {
+        const p = new URLSearchParams({ from: date, to: date });
+        t = (await api("GET", `/api/transfers?${p}`)).items.find((x) => x.id === id);
+      } catch (err) {
+        toast(err.message);
+        return;
+      }
+    }
+    if (t) openTransferForm(t);
+    else toast("找不到該筆轉帳");
+  }
+
+  function openTransferForm(tr) {
+    const idemKey = tr ? null : uuid();
+    const orig = tr ? { from: tr.fromAccount, to: tr.toAccount } : { from: null, to: null };
+    const defaultAccount = (state.accounts.find((a) => a.isDefault) || state.accounts.find((a) => a.isActive))?.id ?? null;
+    const f = {
+      fromId: tr ? tr.fromAccount.id : defaultAccount, // 轉出預帶預設帳戶、轉入空白（T8）
+      toId: tr ? tr.toAccount.id : null,
+    };
+
+    // 每一邊：啟用中的帳戶＋同一邊原本的停用帳戶（T3）；排除另一邊已選的帳戶（互斥，X1）
+    function options(side) {
+      const keep = orig[side];
+      const other = side === "from" ? f.toId : f.fromId;
+      const list = state.accounts.filter((a) => a.isActive).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
+      const all = keep && !list.some((a) => a.id === keep.id) ? [keep, ...list] : list;
+      const cur = side === "from" ? f.fromId : f.toId;
+      return (
+        `<option value="" ${cur == null ? "selected" : ""}>請選擇</option>` +
+        all
+          .filter((a) => a.id !== other)
+          .map((a) => `<option value="${a.id}" ${a.id === cur ? "selected" : ""}>${accountLabel(a)}</option>`)
+          .join("")
+      );
+    }
+
+    const input = "w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none";
+    modalRoot.innerHTML = `<div class="modal scrim-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:px-4">
+      <form class="sheet-in sheet-pad max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-surface px-5 pt-3 shadow-xl sm:rounded-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="tform-title" novalidate>
+        <div class="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 sm:hidden" aria-hidden="true"></div>
+        <h2 id="tform-title" class="mb-4 text-lg font-bold">${tr ? "編輯轉帳" : "新增轉帳"}</h2>
+        <div class="space-y-4">
+          ${
+            tr
+              ? ""
+              : `<div class="flex gap-1 rounded-xl bg-gray-100 p-1" role="group" aria-label="形式">
+              <button type="button" data-type="expense" class="switch-btn h-10 flex-1 rounded-lg text-sm font-semibold text-gray-600">支出</button>
+              <button type="button" data-type="income" class="switch-btn h-10 flex-1 rounded-lg text-sm font-semibold text-gray-600">收入</button>
+              <button type="button" aria-pressed="true" class="h-10 flex-1 rounded-lg bg-gray-600 text-sm font-semibold text-white">轉帳</button>
+            </div>`
+          }
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="mb-1 block text-sm font-medium text-gray-600" for="t-date">日期</label>
+              <input id="t-date" type="date" name="date" value="${esc(tr ? tr.date : today())}" required class="${input}" /></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600" for="t-amount">金額（元）</label>
+              <input id="t-amount" type="number" name="amount" inputmode="numeric" min="1" max="99999999" step="1" value="${tr ? tr.amount : ""}" placeholder="0" required
+                class="${input} text-right text-lg font-semibold" /></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="mb-1 block text-sm font-medium text-gray-600" for="t-from">轉出帳戶</label>
+              <select id="t-from" name="fromAccountId" class="${input}">${options("from")}</select></div>
+            <div><label class="mb-1 block text-sm font-medium text-gray-600" for="t-to">轉入帳戶</label>
+              <select id="t-to" name="toAccountId" class="${input}">${options("to")}</select></div>
+          </div>
+          <div><label class="mb-1 block text-sm font-medium text-gray-600" for="t-fee">手續費（選填）</label>
+            <input id="t-fee" type="number" name="fee" inputmode="numeric" min="0" max="99999999" step="1" value="${tr && tr.fee ? tr.fee.amount : ""}" placeholder="0"
+              class="${input} text-right" />
+            <p class="mt-1 text-xs text-gray-400">有填時會另記一筆支出（主分類「其他」），從轉出帳戶扣</p></div>
+          <div><label class="mb-1 block text-sm font-medium text-gray-600" for="t-note">備註</label>
+            <input id="t-note" type="text" name="note" maxlength="200" value="${esc(tr ? tr.note || "" : "")}" placeholder="如：提款、繳信用卡" class="${input}" /></div>
+        </div>
+        <p class="form-error mt-3 hidden text-sm text-red-600"></p>
+        <div class="mt-6 flex gap-3">
+          <button type="button" class="cancel-btn h-12 flex-1 rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">取消</button>
+          <button type="submit" class="save-btn pressable h-12 flex-1 rounded-xl bg-green-600 font-semibold text-white hover:bg-green-700 disabled:opacity-50">儲存</button>
+        </div>
+        ${tr ? '<button type="button" class="tdel-btn mt-3 h-11 w-full rounded-xl text-sm font-medium text-red-600 hover:bg-red-50">刪除這筆轉帳</button>' : ""}
+      </form></div>`;
+
+    const modal = modalRoot.querySelector(".modal");
+    const form = modal.querySelector("form");
+    const close = () => (modalRoot.innerHTML = "");
+    modal.addEventListener("click", (e) => e.target === modal && close());
+    form.querySelector(".cancel-btn").addEventListener("click", close);
+    form.querySelectorAll(".switch-btn").forEach((b) => b.addEventListener("click", () => openForm(null, b.dataset.type)));
+    form.querySelector(".tdel-btn")?.addEventListener("click", () => confirmDeleteTransfer(tr));
+    if (!tr) form.amount.focus();
+
+    const refresh = () => {
+      form.fromAccountId.innerHTML = options("from");
+      form.toAccountId.innerHTML = options("to");
+    };
+    form.fromAccountId.addEventListener("change", () => ((f.fromId = Number(form.fromAccountId.value) || null), refresh()));
+    form.toAccountId.addEventListener("change", () => ((f.toId = Number(form.toAccountId.value) || null), refresh()));
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = form.querySelector(".form-error");
+      const fail = (msg) => {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      };
+      const amount = parseInt(form.amount.value, 10);
+      const fee = form.fee.value.trim() === "" ? 0 : parseInt(form.fee.value, 10);
+      if (!Number.isInteger(amount) || amount <= 0) return fail("請輸入正整數金額");
+      if (!Number.isInteger(fee) || fee < 0) return fail("手續費需為 0 以上的整數");
+      if (!f.fromId) return fail("請選擇轉出帳戶");
+      if (!f.toId) return fail("請選擇轉入帳戶");
+      if (f.fromId === f.toId) return fail("轉出與轉入帳戶不能相同");
+      const payload = { date: form.date.value, amount, fromAccountId: f.fromId, toAccountId: f.toId, fee, note: form.note.value.trim() || null };
+      const btn = form.querySelector(".save-btn");
+      btn.disabled = true;
+      btn.textContent = "儲存中…";
+      try {
+        if (tr) await api("PUT", `/api/transfers/${tr.id}`, { ...payload, version: tr.version });
+        else await api("POST", "/api/transfers", payload, { "Idempotency-Key": idemKey });
+        close();
+        toast("已儲存 ✓");
+        void load();
+      } catch (err) {
+        fail(err.message);
+        if (err.code === "ACCOUNT_INACTIVE" || err.code === "ACCOUNT_INVALID") {
+          await loadAccounts().catch(() => {});
+          refresh();
+        }
+        btn.disabled = false;
+        btn.textContent = "儲存";
+      }
+    });
+  }
+
+  function confirmDeleteTransfer(t) {
+    modalRoot.innerHTML = `<div class="modal scrim-in fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:px-4">
+      <div class="sheet-in sheet-pad w-full max-w-sm rounded-t-3xl bg-surface px-6 pt-6 shadow-xl sm:rounded-2xl" role="alertdialog" aria-modal="true" aria-labelledby="tdel-title">
+        <h2 id="tdel-title" class="text-lg font-bold">確認刪除轉帳？</h2>
+        <p class="mt-2 text-sm text-gray-600">${esc(t.date)} ${transferLabel(t)} ${money(t.amount)}${t.fee ? `，手續費 ${money(t.fee.amount)} 會一起刪除` : ""}<br />刪除後 30 天內可於「垃圾桶」復原。</p>
+        <div class="mt-5 flex gap-3">
+          <button type="button" class="cancel-btn h-12 flex-1 rounded-xl bg-gray-100 font-medium text-gray-700 hover:bg-gray-200">取消</button>
+          <button type="button" class="ok-btn pressable h-12 flex-1 rounded-xl bg-red-500 font-semibold text-white hover:bg-red-600">刪除</button>
+        </div>
+      </div></div>`;
+    const modal = modalRoot.querySelector(".modal");
+    const close = () => (modalRoot.innerHTML = "");
+    modal.addEventListener("click", (e) => e.target === modal && close());
+    modal.querySelector(".cancel-btn").addEventListener("click", close);
+    modal.querySelector(".ok-btn").addEventListener("click", async () => {
+      try {
+        await api("DELETE", `/api/transfers/${t.id}`);
+        toast("已移到垃圾桶");
+      } catch (err) {
+        toast(err.message);
+      }
+      close();
+      void load();
+    });
+  }
+
   // ===== 事件 =====
   function shiftMonth(delta) {
     const d = new Date(state.year, state.month - 1 + delta, 1);
@@ -493,6 +708,19 @@
   $("add-btn").addEventListener("click", () => openForm(null));
 
   body.addEventListener("click", (e) => {
+    const tdel = e.target.closest(".transfer-delete-btn");
+    if (tdel) {
+      e.stopPropagation();
+      const t = state.transfers.find((x) => x.id === tdel.dataset.tid);
+      if (t) confirmDeleteTransfer(t);
+      return;
+    }
+    const trow = e.target.closest(".transfer-row");
+    if (trow) {
+      const t = state.transfers.find((x) => x.id === trow.dataset.tid);
+      if (t) openTransferForm(t);
+      return;
+    }
     const del = e.target.closest(".delete-btn");
     if (del) {
       e.stopPropagation();
@@ -515,14 +743,33 @@
 
   document.addEventListener("keydown", (e) => e.key === "Escape" && (modalRoot.innerHTML = ""));
   body.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("record-row")) {
+    if ((e.key === "Enter" || e.key === " ") && (e.target.classList?.contains("record-row") || e.target.classList?.contains("transfer-row"))) {
       e.preventDefault();
       e.target.click();
     }
   });
   window.addEventListener("amb:chat-done", () => void load());
 
+  // [新增] V006：從帳戶明細點進來（/records?month=YYYY-MM&transfer=<id> 或 &record=<id>）時開啟對應表單
+  const qs = new URLSearchParams(location.search);
+  if (/^\d{4}-\d{2}$/.test(qs.get("month") || "")) {
+    const [y, m] = qs.get("month").split("-").map(Number);
+    state.year = y;
+    state.month = m;
+  }
+
   loadMeta()
     .catch((err) => toast(err.message))
-    .finally(() => void load());
+    .finally(async () => {
+      await load();
+      const tid = qs.get("transfer");
+      const rid = qs.get("record");
+      if (tid) {
+        const t = state.transfers.find((x) => x.id === tid);
+        if (t) openTransferForm(t);
+      } else if (rid) {
+        const r = state.records.find((x) => x.id === rid);
+        if (r) openForm(r);
+      }
+    });
 })();

@@ -83,6 +83,21 @@
     return a ? esc(a.name) + (a.isActive ? "" : "（已停用）") : "";
   }
 
+  // [新增] V006：轉帳標題「郵局 → 現金」（停用帳戶加註記）、負數餘額紅字
+  function transferLabel(t) {
+    return `${accountLabel(t.fromAccount)} → ${accountLabel(t.toAccount)}`;
+  }
+
+  function balanceClass(n) {
+    return Number(n) < 0 ? "text-red-600" : "text-gray-900";
+  }
+
+  // 餘額可為負：「-$1,234」
+  function signedMoney(n) {
+    const v = Number(n || 0);
+    return (v < 0 ? "-" : "") + money(Math.abs(v));
+  }
+
   // 圖表配色：8 色＋「其他」灰色，報表與儀表板共用
   const chartColors = ["#22c55e", "#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#ec4899", "#0ea5e9"];
   const othersColor = "#94a3b8";
@@ -99,6 +114,9 @@
     ownerLabel,
     lookupLabel,
     accountLabel,
+    transferLabel,
+    balanceClass,
+    signedMoney,
     me: Number(document.body.dataset.me || 0),
     role: document.body.dataset.role || "user", // owner／manager／user
     chartColors,

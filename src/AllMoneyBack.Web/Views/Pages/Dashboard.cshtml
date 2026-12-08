@@ -29,6 +29,8 @@
 <div id="dash-body" class="space-y-4">
     <div id="cards" class="grid grid-cols-2 gap-3 md:grid-cols-4"><div class="col-span-2 py-10 text-center text-gray-400 md:col-span-4">載入中…</div></div>
     <p id="no-records" class="hidden px-1 text-sm text-gray-500">本月尚無紀錄</p>
+    @* [新增] V006「我的帳戶」卡（D78）：只在「我自己」出現，一律顯示今天的餘額，不隨月份、帳戶篩選改變 *@
+    <section id="balances" class="hidden rounded-2xl bg-surface p-4 shadow-sm" aria-labelledby="balances-title"></section>
 
     <div class="grid gap-4 lg:grid-cols-2">
         <section class="rounded-2xl bg-surface p-4 shadow-sm">

@@ -260,7 +260,7 @@ public class V11FixTests : QaBase
         await AddAsync(User, 10); // FakeClock：UTC 2026-12-15 04:00 = 台北 12:00
         var csv = await new ReportService(S.Db, S.Time).BuildCsvAsync(User.Id,
             new ReportQuery(ReportScope.Me, null, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31)));
-        Assert.That(csv.Split("\r\n")[1], Does.EndWith(",2026-12-15 12:00:00"));
+        Assert.That(csv.Split("\r\n")[1], Does.EndWith(",2026-12-15 12:00:00,,")); // V006：最後兩欄（轉出、轉入帳戶）收支列留空
     }
 
     // ===== BUG-14：垃圾桶的刪除日期以台北時間計算 =====
