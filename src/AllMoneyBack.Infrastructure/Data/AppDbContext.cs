@@ -43,7 +43,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             e.HasIndex(x => x.LineUserId).IsUnique().HasDatabaseName("uq_app_user_line");
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.StatusChangedBy).OnDelete(DeleteBehavior.NoAction);
+            // [調整] V005：核准者被刪除時清空（隱私權政策與刪除帳號 SA D52）
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.StatusChangedBy).HasConstraintName("fk_app_user_status_changed_by").OnDelete(DeleteBehavior.SetNull);
             e.Ignore(x => x.IsOwner);
             e.Ignore(x => x.CanManageCategories);
             e.Ignore(x => x.IsActive);
@@ -64,8 +65,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             e.HasAlternateKey(x => new { x.Id, x.TxnType }).HasName("uq_txn_main_category_id_type");
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).HasConstraintName("fk_txn_main_category_created_by").OnDelete(DeleteBehavior.SetNull); // [調整] V005
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).HasConstraintName("fk_txn_main_category_updated_by").OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<SubCategory>(e =>
@@ -83,8 +84,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             e.HasAlternateKey(x => new { x.Id, x.MainCategoryId }).HasName("uq_txn_sub_category_id_main");
             e.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => x.MainCategoryId).OnDelete(DeleteBehavior.NoAction);
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.CreatedBy).HasConstraintName("fk_txn_sub_category_created_by").OnDelete(DeleteBehavior.SetNull); // [調整] V005
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UpdatedBy).HasConstraintName("fk_txn_sub_category_updated_by").OnDelete(DeleteBehavior.SetNull);
         });
 
         // [新增] V004：帳戶（每人私有，SA 子帳戶 3.2）。lower(name) 唯一索引與 CHECK 由 Migration 的 SQL 建立
@@ -192,7 +193,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.AfterData).HasColumnName("after_data").HasColumnType("jsonb");
             e.Property(x => x.IpAddress).HasColumnName("ip_address").HasColumnType("inet");
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
-            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.ActorUserId);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.ActorUserId).HasConstraintName("fk_audit_log_actor_user_id").OnDelete(DeleteBehavior.SetNull); // [調整] V005（D53-2）
         });
 
         b.Entity<JobRun>(e =>

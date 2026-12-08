@@ -23,4 +23,25 @@ public static class DbErrors
     public const string RecordAccountFk = "fk_record_account";
 
     public static bool IsRecordAccountFk(DbUpdateException ex) => IsForeignKeyViolation(ex) && ConstraintName(ex) == RecordAccountFk;
+
+    /// <summary>[新增] 等不到鎖（SET LOCAL lock_timeout 逾時，隱私權政策與刪除帳號 SA D60）</summary>
+    public const string LockNotAvailable = "55P03";
+
+    /// <summary>[新增] plpgsql RAISE EXCEPTION 的預設 SqlState</summary>
+    public const string RaiseException = "P0001";
+
+    /// <summary>amb_delete_user 擋下主管理員時的訊息</summary>
+    public const string OwnerCannotDeleteMessage = "OWNER_CANNOT_DELETE";
+
+    public static bool IsLockTimeout(Exception? ex) => FindPostgres(ex) is { SqlState: LockNotAvailable };
+
+    public static bool IsOwnerCannotDelete(Exception? ex)
+        => FindPostgres(ex) is { SqlState: RaiseException, MessageText: OwnerCannotDeleteMessage };
+
+    private static Npgsql.PostgresException? FindPostgres(Exception? ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+            if (e is Npgsql.PostgresException pg) return pg;
+        return null;
+    }
 }

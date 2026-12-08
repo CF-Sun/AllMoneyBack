@@ -32,6 +32,7 @@ else builder.Logging.AddJsonConsole(o => o.IncludeScopes = false); // Cloud Logg
 
 builder.Services.Configure<AppOptions>(config.GetSection("App"));
 builder.Services.Configure<JobsOptions>(config.GetSection("Jobs"));
+builder.Services.Configure<OperatorOptions>(config.GetSection("App:Operator")); // [新增] 公開頁的營運者資料（D57）
 builder.Services.AddAllMoneyBack(config);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<CurrentUser>();
@@ -153,7 +154,9 @@ if (lineLogin.IsConfigured)
                 CookieAuthenticationDefaults.AuthenticationScheme);
             ctx.Principal = new ClaimsPrincipal(identity);
             ctx.Properties!.IsPersistent = true;
-            ctx.Properties.RedirectUri = user.Status == UserStatus.Active ? "/" : "/pending";
+            // [調整] 依 returnUrl 白名單決定去處（D58）；待開通者只能被帶到 /account/delete
+            ctx.Properties.Items.TryGetValue(ReturnUrls.ItemKey, out var returnUrl);
+            ctx.Properties.RedirectUri = ReturnUrls.AfterLogin(user.Status, returnUrl);
         };
         o.Events.OnRemoteFailure = ctx =>
         {
@@ -220,6 +223,14 @@ builder.Services.Configure<Microsoft.Extensions.WebEncoders.WebEncoderOptions>(o
 builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(365));
 
 var app = builder.Build();
+
+// [新增] 公開頁的營運者資料缺漏：不擋啟動，只寫 Error log，由部署檢查把關（D57、X16）
+{
+    var op = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<OperatorOptions>>().Value;
+    if (op.MissingKeys() is { Count: > 0 } missing)
+        app.Services.GetRequiredService<ILogger<Program>>()
+            .LogError("App:Operator settings missing or invalid: {Keys}. Privacy pages show placeholders.", string.Join(", ", missing));
+}
 
 if (app.Configuration.GetValue("App:MigrateOnStartup", true))
 {

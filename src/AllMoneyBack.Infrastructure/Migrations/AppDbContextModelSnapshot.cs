@@ -622,14 +622,17 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("StatusChangedBy")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_app_user_status_changed_by");
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.AuditLog", b =>
                 {
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
-                        .HasForeignKey("ActorUserId");
+                        .HasForeignKey("ActorUserId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_audit_log_actor_user_id");
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.BudgetAlert", b =>
@@ -705,12 +708,14 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("CreatedBy")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_txn_main_category_created_by");
 
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UpdatedBy")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_txn_main_category_updated_by");
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.SubCategory", b =>
@@ -718,7 +723,8 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("CreatedBy")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_txn_sub_category_created_by");
 
                     b.HasOne("AllMoneyBack.Core.Domain.MainCategory", "MainCategory")
                         .WithMany()
@@ -729,7 +735,8 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UpdatedBy")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_txn_sub_category_updated_by");
 
                     b.Navigation("MainCategory");
                 });

@@ -35,6 +35,7 @@ public static class DependencyInjection
 
         services.AddScoped<AuditService>();
         services.AddScoped<UserService>();
+        services.AddScoped<UserDeletionService>(); // [新增] 自行刪除帳號（US-38）
         services.AddScoped<CategoryService>();
         services.AddScoped<LedgerStats>();
         services.AddScoped<DashboardService>();

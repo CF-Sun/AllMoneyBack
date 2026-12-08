@@ -24,6 +24,9 @@ public static class ErrorCodes
     public const string AccountIsDefault = "ACCOUNT_IS_DEFAULT";
     public const string LastActiveAccount = "LAST_ACTIVE_ACCOUNT";
     public const string AccountInUse = "ACCOUNT_IN_USE";
+    public const string ConfirmTextMismatch = "CONFIRM_TEXT_MISMATCH"; // [新增] 自行刪除帳號（隱私權政策與刪除帳號 SA 4.0）
+    public const string OwnerCannotDelete = "OWNER_CANNOT_DELETE";
+    public const string ServiceBusy = "SERVICE_BUSY";
 }
 
 /// <summary>業務錯誤，由 Web 層轉為 { code, message, traceId } 回應</summary>

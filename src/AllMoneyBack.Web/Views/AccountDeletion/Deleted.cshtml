@@ -1,0 +1,14 @@
+@{
+    Layout = "_Bare";
+    ViewData["Title"] = "帳號已刪除";
+}
+@* [新增] 刪除完成頁（US-38-2、D62）。任何人都能開，不顯示任何筆數或名稱 *@
+<div class="w-full max-w-sm">
+    <div class="rounded-3xl bg-surface p-8 text-center shadow-sm">
+        <img src="/icon.svg" alt="" width="64" height="64" class="mx-auto h-16 w-16 rounded-2xl" />
+        <h1 class="mt-4 text-xl font-bold">帳號已刪除</h1>
+        <p class="mt-2 text-sm text-gray-500">你的帳號與所有資料已永久刪除。若要停止 LINE 對本服務的授權，請到 LINE 的設定中解除；若不想再收到 Bot 訊息，可以封鎖 AllMoneyBack 官方帳號。</p>
+        <a href="/auth/login" class="pressable mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-[#06C755] font-semibold text-white hover:opacity-90">回到登入頁</a>
+    </div>
+    <partial name="_PolicyLinks" />
+</div>
