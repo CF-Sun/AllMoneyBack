@@ -24,6 +24,23 @@ public static class DbErrors
 
     public static bool IsRecordAccountFk(DbUpdateException ex) => IsForeignKeyViolation(ex) && ConstraintName(ex) == RecordAccountFk;
 
+    /// <summary>[新增] 轉帳兩個帳戶的複合外鍵名稱（V006）</summary>
+    public const string TransferFromAccountFk = "fk_transfer_from_account";
+
+    public const string TransferToAccountFk = "fk_transfer_to_account";
+
+    /// <summary>[新增] 撞到轉帳帳戶外鍵時回傳是哪一邊（fromAccountId／toAccountId）；不是轉帳帳戶外鍵回 null</summary>
+    public static string? TransferAccountFkField(DbUpdateException ex)
+    {
+        if (!IsForeignKeyViolation(ex)) return null;
+        return ConstraintName(ex) switch
+        {
+            TransferFromAccountFk => "fromAccountId",
+            TransferToAccountFk => "toAccountId",
+            _ => null,
+        };
+    }
+
     /// <summary>[新增] 等不到鎖（SET LOCAL lock_timeout 逾時，隱私權政策與刪除帳號 SA D60）</summary>
     public const string LockNotAvailable = "55P03";
 

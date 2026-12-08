@@ -24,6 +24,108 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.AccountTransfer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<int>("Amount")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("client_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<int>("FromAccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("from_account_id");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("note");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("web_form")
+                        .HasColumnName("source");
+
+                    b.Property<int>("ToAccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("to_account_id");
+
+                    b.Property<DateOnly>("TransferDate")
+                        .HasColumnType("date")
+                        .HasColumnName("transfer_date");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("account_transfer_pkey");
+
+                    b.HasAlternateKey("Id", "UserId")
+                        .HasName("uq_account_transfer_id_user");
+
+                    b.HasIndex("FromAccountId", "UserId")
+                        .HasDatabaseName("ix_transfer_from");
+
+                    b.HasIndex("ToAccountId", "UserId")
+                        .HasDatabaseName("ix_transfer_to");
+
+                    b.HasIndex("UserId", "ClientRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_transfer_user_client_req")
+                        .HasFilter("client_request_id IS NOT NULL");
+
+                    b.HasIndex("UserId", "DeletedAt")
+                        .HasDatabaseName("ix_transfer_user_trash")
+                        .HasFilter("deleted_at IS NOT NULL");
+
+                    b.HasIndex("UserId", "TransferDate")
+                        .HasDatabaseName("ix_transfer_user_date")
+                        .HasFilter("deleted_at IS NULL");
+
+                    b.ToTable("account_transfer", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_account_transfer_amount", "amount BETWEEN 1 AND 99999999");
+
+                            t.HasCheckConstraint("ck_account_transfer_diff", "from_account_id <> to_account_id");
+
+                            t.HasCheckConstraint("ck_account_transfer_source", "source IN ('line', 'web_chat', 'web_form')");
+                        });
+                });
+
             modelBuilder.Entity("AllMoneyBack.Core.Domain.AppUser", b =>
                 {
                     b.Property<long>("Id")
@@ -260,6 +362,12 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("name");
 
+                    b.Property<long>("OpeningBalance")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("opening_balance");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer")
                         .HasColumnName("sort_order");
@@ -288,6 +396,8 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.ToTable("fund_account", null, t =>
                         {
                             t.HasCheckConstraint("ck_fund_account_default_active", "NOT is_default OR is_active");
+
+                            t.HasCheckConstraint("ck_fund_account_opening_range", "opening_balance BETWEEN -9999999999 AND 9999999999");
                         });
                 });
 
@@ -391,6 +501,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("sub_category_id");
 
+                    b.Property<Guid?>("TransferId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("transfer_id");
+
                     b.Property<short>("TxnType")
                         .HasColumnType("smallint")
                         .HasColumnName("txn_type");
@@ -424,7 +538,15 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                     b.HasIndex("SubCategoryId", "MainCategoryId");
 
-                    b.ToTable("ledger_record", (string)null);
+                    b.HasIndex("TransferId", "OwnerUserId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_record_transfer_fee")
+                        .HasFilter("transfer_id IS NOT NULL");
+
+                    b.ToTable("ledger_record", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1");
+                        });
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.LineWebhookEvent", b =>
@@ -617,6 +739,36 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.ToTable("data_protection_keys", (string)null);
                 });
 
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.AccountTransfer", b =>
+                {
+                    b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_account_transfer_user_id");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.FundAccount", "FromAccount")
+                        .WithMany()
+                        .HasForeignKey("FromAccountId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_transfer_from_account");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.FundAccount", "ToAccount")
+                        .WithMany()
+                        .HasForeignKey("ToAccountId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_transfer_to_account");
+
+                    b.Navigation("FromAccount");
+
+                    b.Navigation("ToAccount");
+                });
+
             modelBuilder.Entity("AllMoneyBack.Core.Domain.AppUser", b =>
                 {
                     b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
@@ -693,6 +845,13 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasPrincipalKey("Id", "MainCategoryId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .HasConstraintName("fk_record_sub_category");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.AccountTransfer", null)
+                        .WithMany()
+                        .HasForeignKey("TransferId", "OwnerUserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_record_transfer");
 
                     b.Navigation("Account");
 

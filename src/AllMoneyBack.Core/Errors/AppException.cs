@@ -27,6 +27,11 @@ public static class ErrorCodes
     public const string ConfirmTextMismatch = "CONFIRM_TEXT_MISMATCH"; // [新增] 自行刪除帳號（隱私權政策與刪除帳號 SA 4.0）
     public const string OwnerCannotDelete = "OWNER_CANNOT_DELETE";
     public const string ServiceBusy = "SERVICE_BUSY";
+    public const string TransferSameAccount = "TRANSFER_SAME_ACCOUNT"; // [新增] 帳戶餘額與轉帳 SA 4.0
+    public const string TransferFeeLocked = "TRANSFER_FEE_LOCKED";
+    public const string OtherCategoryMissing = "OTHER_CATEGORY_MISSING";
+    public const string BalanceChanged = "BALANCE_CHANGED";
+    public const string ReconcileDiffTooLarge = "RECONCILE_DIFF_TOO_LARGE";
 }
 
 /// <summary>業務錯誤，由 Web 層轉為 { code, message, traceId } 回應</summary>
