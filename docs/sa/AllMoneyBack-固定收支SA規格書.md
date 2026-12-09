@@ -1,6 +1,6 @@
 # SA 規格交付文件：固定收支自動記帳（US-49～US-55）
 
-- 版本：v1.0 定稿（2026-12-09；0.2 節 Q1～Q3 由 CfSun 2026-12-09 確認照 SA 建議）
+- 版本：v1.1（2026-12-09 依 QA 報告裁定 BUG-R01、BUG-R02，見第 10、11 節；v1.0 定稿 2026-12-09，0.2 節 Q1～Q3 由 CfSun 確認照 SA 建議）
 - 依據：PM 清單 [`prd/AllMoneyBack-固定收支PM需求交付清單.md`](../prd/AllMoneyBack-固定收支PM需求交付清單.md)（PR #27，US-49～US-55，Q1～Q3 與假設 A1～A6 由 CfSun 2026-12-09 確認照建議）、[`AllMoneyBack-帳戶餘額與轉帳SA規格書.md`](AllMoneyBack-帳戶餘額與轉帳SA規格書.md)（V006，以下稱「轉帳規格」）、[`AllMoneyBack-隱私權政策與刪除帳號SA規格書.md`](AllMoneyBack-隱私權政策與刪除帳號SA規格書.md)（V005，以下稱「刪除帳號規格」）、現行原始碼 main `0cd907c`
 - 技術基準：沿用現行系統，ASP.NET Core MVC（.NET 10）＋ **PostgreSQL 16**（Cloud SQL）＋ EF Core 10。DDL 用 PostgreSQL 寫，不是 MSSQL
 - 驗證：3.3、3.4 的 SQL 已在 PostgreSQL 16.15 上，以 V001～V006 的實際 DDL 加測試資料跑過：套用 → 資料庫擋下 33 種不合法資料（同帳戶互轉、轉帳帶分類、收支沒主分類、別人的帳戶、主分類形式不符、子分類不屬於主分類、每年 2/30 與 4/31、每月 32 日、結束日早於開始日、期數 0 與 361、已產生多於期數、狀態與下次產生日不一致、同一期寫兩次、紀錄連到別人的固定收支、刪除被固定收支用到的帳戶與主／子分類…）→ 兩個連線同時寫同一期，第二個 `ON CONFLICT DO NOTHING` 等第一個提交後回 0 筆 → 刪除設定後紀錄保留、每期紀錄一起刪除 → `amb_delete_user` 刪除有固定收支、自動紀錄、自動轉帳的使用者後殘留 0 筆 → 回復後紀錄與轉帳筆數金額不變、`zz_v007_*` 留存正確 → 再套用 → 再回復 → V006 回復也成功 → 空資料庫通過 → 多一張未歸類外鍵的表時整批回滾。到期日演算法以每月 1～31 日、每年全部合法月日，在 2024～2032 年逐期驗證不跳月、不重複
@@ -56,21 +56,24 @@ PM 清單第 6 節「待 SA 確認」7 項的回覆：
 | D90 | 到期日計算 | 全系統只有一個純函式類別 `RecurrenceCalc`（5.2）：每月 N 日在沒有 N 日的月份取月底；每年 2/29 在非閏年取 2/28；下一期＝「前一期的隔天」之後第一個到期日，所以 31 日在 2 月記 2/28 後，3 月仍回到 3/31，不會漂移。設定列存 `next_due_date`（下次產生日，排程查詢用）與 `last_due_date`（最後處理過的到期日），資料庫 CHECK `next_due_date > last_due_date` |
 | D91 | 排程 | 新工作名 `recurring`（`JobRunner.Names` 加入），run_key＝台北日期。Cloud Scheduler 新工作 `amb-recurring`，cron `30 0,5 * * *`（Asia/Taipei）：00:30 主跑；05:30 再呼叫一次，前一次 DONE 時回 `already-ran`，FAILED 或卡住超過 12 分鐘時接手重跑，確保 06:00 前完成（成功標準 2）。重試設定同其他工作 |
 | D92 | 產生流程 | 每筆設定一個交易：鎖 `app_user`（`FOR KEY SHARE`）→ 鎖設定列（`FOR UPDATE`）→ 從 `next_due_date` 逐期處理到今天（補記）→ 更新設定 → COMMIT。紀錄由 `RecordService.CreateAsync`、轉帳由 `TransferService.CreateAsync` 寫入（PM 7「直接走現有服務」）。一筆設定出錯只回滾那一筆、記 log，繼續處理下一筆；全部跑完若有任何一筆出錯，工作記 FAILED 讓 05:30 或 Scheduler 重試（已處理的期數不會重複） |
-| D93 | 當天立即產生 | 建立、修改、恢復成功後，若 `next_due_date ≤ 今天`，在同一個 HTTP 請求內呼叫 D92 的「產生單一設定」方法；回應帶 `generatedToday`。設定已先提交，立即產生失敗時設定仍存在，由排程補上，API 照樣回 201／200 並在 log 記 Warning |
+| D93 | 當天立即產生 | 建立、修改、恢復成功後，若 `next_due_date ≤ 今天`，在同一個 HTTP 請求內呼叫 D92 的「產生單一設定」方法；回應帶 `generatedToday`。今天以前漏掉的期數不在這裡處理，由 D108 在修改、暫停、刪除的交易內先補記（v1.1）。設定已先提交，立即產生失敗時設定仍存在，由排程補上，API 照樣回 201／200 並在 log 記 Warning |
 | D94 | 副作用 | 自動紀錄就是一般紀錄：報表、儀表板、帳戶餘額、CSV、每日推播都只讀 `ledger_record`／`account_transfer`，自然包含。預算提醒：排程每處理完一個使用者、且這次有產生支出，呼叫一次 `BudgetService.CheckAsync`；立即產生時由 API 呼叫一次。補記到上個月的支出不會觸發上個月的提醒（現行提醒只看本月，沿用）。每日推播在自動紀錄那一行開頭加「[固定]」 |
 | D95 | 產生失敗（US-53） | 每一期寫入前檢查：帳戶（轉帳是兩個帳戶）啟用中；主分類啟用中、形式相符；子分類可選（本身與主分類都啟用）。不通過 → 這一期記 `failed`（原因寫在 `message`）→ 設定改 `paused`、`paused_by = 'system'`、`pause_reason` 例如「帳戶「郵局」已停用」→ 稽核 `RECURRING_AUTO_PAUSE` → **交易提交後**推 LINE 一次。設定已暫停，之後不會再處理，所以不會每天推。推播失敗只記 log（設定頁與首頁仍看得到暫停原因）。帳戶與分類被用到時不能刪除（D99），所以不會有「已刪除」的情況 |
-| D96 | 狀態與下次產生日 | 狀態 `active`／`paused`／`ended`。下次產生日一律＝「不早於 max(開始日, 今天)、且晚於 `last_due_date` 的第一個到期日」，再依結束條件判斷是否已結束。建立、修改、恢復都用這條規則（A3、A4、US-51-2）。暫停時 `next_due_date` 為 NULL。**期數只算真的產生的**（`generated_count`）：失敗、略過、暫停錯過的都不算；被使用者刪掉的那一期仍算（PM 5.B） |
+| D96 | 狀態與下次產生日 | 狀態 `active`／`paused`／`ended`。下次產生日一律＝「不早於 max(開始日, 今天)、且晚於 `last_due_date` 的第一個到期日」，再依結束條件判斷是否已結束。建立、修改、恢復都用這條規則（A3、A4、US-51-2）；**v1.1 起，修改前若有逾期期數（`next_due_date` 早於今天），先依 D108 用舊設定補記到昨天，再套用這條規則**。暫停時 `next_due_date` 為 NULL（暫停前同樣先補記，D108）。**期數只算真的產生的**（`generated_count`）：失敗、略過、暫停錯過的都不算；被使用者刪掉的那一期仍算（PM 5.B） |
 | D97 | 停用與刪除的使用者 | 停用的使用者：到期的每一期記 `skipped`（「使用者已停用」），推進下次產生日，不寫紀錄、不推播（Q1，已確認）。待開通、已拒絕的使用者不能建立固定收支（API 權限 Active）。刪除帳號：`amb_delete_user` 一併刪除設定與每期紀錄 |
-| D98 | 刪除設定 | 同一交易：鎖設定列 → 把本人紀錄與轉帳（含垃圾桶）的 `recurring_id` 設為 NULL → 刪設定（每期紀錄 CASCADE）→ 稽核 `RECURRING_DELETE`。紀錄的來源維持 `recurring`（Q3） |
+| D98 | 刪除設定 | 同一交易：鎖設定列 → **有逾期期數時先補記到昨天（D108，v1.1）** → 把本人紀錄與轉帳（含垃圾桶）的 `recurring_id` 設為 NULL → 刪設定（每期紀錄 CASCADE）→ 稽核 `RECURRING_DELETE`。紀錄的來源維持 `recurring`（Q3） |
 | D99 | 帳戶、分類被用到 | 被任何固定收支（不論狀態）用到的帳戶、主分類、子分類**不能刪除**（外鍵擋，服務層先查）；錯誤訊息加「或固定收支」。`AccountDto`、分類維護的 DTO 加 `recurringCount`，前端刪除按鈕條件改為三個 count 都是 0；停用時若 `recurringCount > 0`，確認視窗加一句提示 |
 | D100 | 只給本人（A1） | `/api/recurrings` 沒有 `ownerId` 參數，固定查自己；路徑 id 不是自己的一律 404。`RecordDto.recurring`、`TransferDto.recurring` 只在紀錄是自己的時候有值；別人看得到「固定」標示（來源本來就公開），看不到是哪一筆設定。儀表板卡片只在 `scope=me` |
 | D101 | CSV（US-52-4） | **不加欄位**。既有「來源」欄直接輸出 `recurring`（與 `web_form`、`line`、`web_chat` 同一套原始值），12 欄順序不變 |
 | D102 | 對話記帳與 LINE | 不提供對話建立、修改、查詢固定收支（PM Out of Scope）。工具輸出 `Brief` 加 `recurring` 布林值；提示詞加一條「使用者要設定固定收支時，請他到網站設定頁」。自動紀錄可用對話查詢、修改、刪除，規則同一般紀錄 |
 | D103 | 每人 50 筆（A5） | 建立時在交易內先 `SELECT … FROM app_user WHERE id = @me FOR NO KEY UPDATE`，再數自己的設定（含暫停、已結束），≥ 50 回 422 `RECURRING_LIMIT`。用 `FOR NO KEY UPDATE` 不會擋到排程的 `FOR KEY SHARE`，但會和刪除帳號的 `FOR UPDATE` 互斥 |
 | D104 | 稽核 | 新 action：`RECURRING_CREATE`、`RECURRING_UPDATE`、`RECURRING_PAUSE`、`RECURRING_RESUME`、`RECURRING_DELETE`（actor 本人，來源 WEB）、`RECURRING_AUTO_PAUSE`（actor 為設定的擁有者，來源 JOB）、`RECURRING_INSTALL`／`RECURRING_ROLLBACK`（MIGRATION）。entity_type `recurring_rule`，before／after 為 `RecurringDto` 並含 `userId`。**每一期的產生不寫 audit_log**：`recurring_occurrence` 本身就是產生紀錄（何時、哪一期、結果、紀錄 id）；自動轉帳照轉帳規格 D83 寫 `TRANSFER_CREATE`（來源 JOB） |
-| D105 | 冪等與樂觀鎖 | `POST /api/recurrings` 支援 `Idempotency-Key`（`ux_recurring_user_client_req`）；`PUT` 必帶 `version`（xmin），排程更新過設定後 xmin 會變，開著的編輯表單送出會 409，重新整理即可。暫停、恢復、刪除不帶 version（結果與重複按無關） |
+| D105 | 冪等與樂觀鎖 | `POST /api/recurrings` 支援 `Idempotency-Key`（`ux_recurring_user_client_req`）；`PUT` 必帶 `version`（xmin），排程更新過設定後 xmin 會變，開著的編輯表單送出會 409，重新整理即可。暫停、恢復、刪除不帶 version（結果與重複按無關）。刪除設定會清除自動紀錄的 `recurring_id`，那些紀錄開著的編輯表單送出也會 409（D109，已知取捨） |
 | D106 | 刪除帳號與政策頁 | V007 以 `CREATE OR REPLACE` 更新 `amb_delete_user`：紀錄 → 轉帳 → **固定收支** → 帳戶；摘要加 `recurrings`；外鍵分類清單加 `recurring_rule.user_id`（NO ACTION，「屬於誰」）。刪除頁與刪除範圍說明加「固定收支設定」。政策頁文字依 Q2 |
 | D107 | 首頁卡片（US-54） | `DashboardDto.recurring`，只有 `scope=me` 才有，不隨月份與帳戶篩選改變（同轉帳規格 D78）。列出啟用中的設定在「今天～今天＋29 天」內、日期 ≥ 下次產生日的到期日（已產生的不列），依日期、名稱排序，最多 10 筆；合計＝本月（今天～月底）尚未產生的支出、收入，轉帳不算進合計但會列在清單。另回 `systemPausedCount`：有因失敗而暫停的設定時，卡片多一行「有 N 筆固定收支已自動暫停」連到設定頁（US-53「失敗要看得見」） |
+| D108 | 修改、暫停、刪除前先補記（v1.1，BUG-R01） | 啟用中的設定若 `next_due_date` **早於今天**（排程漏跑留下的逾期期數），`PUT`、`pause`、`DELETE` 在同一個交易裡、鎖住設定列並檢查 version 之後，**先用舊設定把逾期期數補記到昨天**（與排程同一段程式，D92、D95），再做使用者要的動作。理由：A4「暫停不補」只適用於使用者暫停之後的期數；暫停、修改之前就該產生的期數是系統漏跑造成的，依 US-50-3 一定要補，且依 US-51-2 要用當時的設定。今天這一期不算逾期，照 D93 跟著動作走（修改後用新設定立即產生、暫停就不產生）。恢復不需要補記：暫停時已經補過，暫停期間的期數依 A4 不補。完整規則見第 10 節 |
+| D109 | 刪設定讓紀錄表單 409（v1.1，BUG-R02） | **接受為已知取捨，不修**（CfSun 2026-12-09 同意）。刪除設定時清除紀錄的 `recurring_id` 會改變那些紀錄的 xmin，已經開著的紀錄編輯表單送出時回 409，重新整理後再改即可。不改的理由：要避免就得讓 `recurring_id` 不參與樂觀鎖或改成不清連結，兩者都要動紀錄的併發設計，代價大於「偶爾要重新整理一次」 |
+| D110 | 刪除確認文字（v1.1） | 確認視窗改為「刪除後不會再自動記帳，已經記好的紀錄會保留」，**不顯示筆數**。原本的 N 用 `generatedCount`，包含使用者已經自己刪掉的期數，數字會比實際還在的紀錄多；為一句提示多查一次資料不划算 |
 
 ---
 
@@ -122,7 +125,7 @@ sequenceDiagram
   API-->>U: 201 RecurringDto（含 nextDueDate、generatedToday）
 ```
 
-- 修改（`PUT`）與恢復（`POST …/resume`）：鎖 `app_user`（`FOR KEY SHARE`）→ 鎖設定列（`FOR UPDATE`）→ 檢查 version（只有 PUT）→ 驗證 → 依 D96 重算下次產生日與狀態 → UPDATE＋稽核 → COMMIT → 下次產生日是今天就立即產生（同上 opt 區塊）。
+- 修改（`PUT`）與恢復（`POST …/resume`）：鎖 `app_user`（`FOR KEY SHARE`）→ 鎖設定列（`FOR UPDATE`）→ 檢查 version（只有 PUT）→ **（只有 PUT，v1.1）有逾期期數時先用舊設定補記到昨天（D108、10.2）** → 驗證 → 依 D96 重算下次產生日與狀態 → UPDATE＋稽核 → COMMIT → 下次產生日是今天就立即產生（同上 opt 區塊）。暫停、刪除同樣先補記，見 10.2。
 - 驗證順序固定為「欄位格式 → 上限（只有建立）→ 分類 → 帳戶」，QA 依此預期同時有多個錯誤時回哪一個。
 
 ### 2.2 每日排程（US-50、D91）
@@ -718,6 +721,7 @@ RecurringDto {
   version: string,                                // xmin
   createdAt, updatedAt,
   generatedToday?: { date: string, recordId: uuid | null, transferId: uuid | null } | null   // 只有 POST、PUT、resume 的回應
+  caughtUpCount?: int                             // v1.1：只有 PUT、pause 的回應；這次先補記了幾期逾期的紀錄（D108），沒有為 0
 }
 RecurringRef { id: uuid, name: string }           // 放在 RecordDto、TransferDto
 ```
@@ -796,9 +800,10 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 | totalCount | int | count Y | 1～360，且 ≥ 已產生期數 | |
 
 - 存檔時帳戶與分類**一律必須是啟用中**（與紀錄修改「可保留原本的停用值」不同：留著停用的帳戶，下一期一定失敗）。
-- 下次產生日與狀態依 D96 重算：原本 `active` 或 `ended` → 有下一期就 `active`，沒有就 `ended`；原本 `paused` → 維持 `paused`（`next_due_date` 仍為 NULL），要另外按恢復。
+- **v1.1**：原本 `active` 且 `next_due_date` 早於今天時，先用舊設定補記到昨天（D108、10.2），補記中遇到帳戶或分類停用會依 D95 自動暫停。驗證 `totalCount ≥ 已產生期數` 用補記後的期數。
+- 下次產生日與狀態依 D96 重算：原本 `active` 或 `ended` → 有下一期就 `active`，沒有就 `ended`；原本 `paused`（含補記時剛自動暫停）→ 維持 `paused`（`next_due_date` 仍為 NULL），要另外按恢復。
 
-**Output**：200 `RecurringDto`（下次產生日是今天時含 `generatedToday`）。
+**Output**：200 `RecurringDto`（下次產生日是今天時含 `generatedToday`；一律含 `caughtUpCount`）。
 
 **錯誤碼**：同 4.2（沒有 RECURRING_LIMIT），另加：
 
@@ -817,7 +822,7 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 
 | 動作 | 目前狀態 | 結果 |
 |---|---|---|
-| pause | active | 200：`paused`、`paused_by='user'`、`next_due_date` NULL、稽核 RECURRING_PAUSE |
+| pause | active | **v1.1**：有逾期期數先補記到昨天（D108）→ 200：`paused`、`paused_by='user'`、`next_due_date` NULL、稽核 RECURRING_PAUSE，回應含 `caughtUpCount`。補記後剛好已結束 → 200 回 `ended`（不回 422）；補記時自動暫停 → 200 回 `paused_by='system'`（不改成 user） |
 | pause | paused | 200，不變（不寫稽核） |
 | pause | ended | 422 RECURRING_ENDED「這筆固定收支已結束，不需要暫停」 |
 | resume | paused | 先驗證帳戶與分類（同 4.3）→ 依 D96 從今天起算 → 有下一期 `active`、沒有 `ended` → 清空 paused_* → 稽核 RECURRING_RESUME → 200（下次產生日是今天時立即產生，含 `generatedToday`） |
@@ -837,6 +842,7 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 - 目的／對應 US：刪除設定，已產生的紀錄全部保留；US-51-4
 - 權限：Active；只限自己的
 - 成功 204；流程見 2.5。任何狀態都可刪除。
+- **v1.1**：啟用中且有逾期期數時，刪除前先用舊設定補記到昨天（D108、10.2）；補記到一半遇到帳戶或分類停用就停止補記、照常刪除，不自動暫停、不推 LINE（設定馬上就刪了）。回應維持 204。
 
 | 狀況 | HTTP 狀態 | 訊息 |
 |---|---|---|
@@ -980,9 +986,9 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 | M1 | 清單欄位：名稱、形式（支出紅、收入綠、轉帳灰 ⇄）、金額、帳戶（轉帳「郵局 → 定存」）、頻率文字、下次產生日、狀態、期數進度（有設期數時「3/12 期」） |
 | M2 | 名稱：備註；沒有備註時「主分類／子分類」或「主分類」；轉帳沒有備註時「郵局 → 定存」 |
 | M3 | 狀態標籤：啟用（無標籤）、「已暫停」、「已自動暫停：{原因}」（橘色）、「已結束」（灰） |
-| M4 | 修改：可改全部欄位（含形式），只影響之後的到期日；已產生的紀錄不變；下次產生日依 D96 重算（US-51-2） |
-| M5 | 暫停：不產生；恢復：從恢復當天起算下一個到期日，暫停期間錯過的不補（A4）；恢復前帳戶與分類必須可用 |
-| M6 | 刪除：確認視窗「刪除後不會再自動記帳，已記好的 N 筆紀錄會保留」；任何狀態都能刪 |
+| M4 | 修改：可改全部欄位（含形式），只影響之後的到期日；已產生的紀錄不變；下次產生日依 D96 重算（US-51-2）。有逾期期數時先用舊設定補記（D108） |
+| M5 | 暫停：先補記逾期期數（D108），之後不產生；恢復：從恢復當天起算下一個到期日，暫停期間錯過的不補（A4）；恢復前帳戶與分類必須可用 |
+| M6 | 刪除：確認視窗「刪除後不會再自動記帳，已經記好的紀錄會保留」（D110，不顯示筆數）；有逾期期數時先補記（D108）；任何狀態都能刪 |
 | M7 | 已結束：可刪除，也可修改結束條件後重新啟用（US-51-4） |
 | M8 | 暫停中的項目在編輯表單另有「儲存並恢復」按鈕（依序呼叫 PUT、resume） |
 
@@ -1028,6 +1034,7 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 | 結束條件 | 不結束／到 [日期] 為止（含當天）／共 [N] 期 |
 | 清單副標 | 每月 5 日 · 下次 1/5 · 郵局 |
 | 存檔提示 | 已儲存，下次產生日 1/5；當天立即產生時「已儲存，並已記一筆今天的房租 $15,000」 |
+| 補記提示（v1.1） | `caughtUpCount > 0` 時在存檔或暫停提示後加「另補記了 N 筆之前漏記的紀錄」；補記時自動暫停時改顯示「補記時發現{原因}，這筆已自動暫停，請修正後按恢復」 |
 | 暫停／恢復按鈕 | 暫停／恢復 |
 | 紀錄副標 | · 固定 |
 | 紀錄詳情 | 固定收支自動記帳：房租 [前往設定]／固定收支自動記帳（設定已刪除） |
@@ -1080,6 +1087,15 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 | X38 | 部署切換期間的舊版個體 | 舊版不認得 `recurring` 來源但只是字串，列表照常；舊版刪除帳戶或分類撞到固定收支外鍵 → 現行程式已把 23503 轉 409；舊版刪除帳號呼叫同名函式，已是 V007 版 | 全部 |
 | X39 | 部署後還沒建 Scheduler 工作 | 不會自動產生（建立當天的立即產生仍有效）；建好並「強制執行」一次就會補到今天 | 50 |
 | X40 | V007 驗證失敗 | Migration 回滾、新版啟動失敗，Cloud Run 不切流量，舊版照常；看 log 的「V007 驗證失敗」 | 全部 |
+| X41 | 每月 5 日，排程漏跑，2/7 只改備註（v1.1，BUG-R01） | 先用舊設定補記 1/5、2/5，再存新備註；下次產生日 3/5；`caughtUpCount` 2 | 50-3、51-2、D108 |
+| X42 | 同上，但 2/7 改金額 | 1/5、2/5 用舊金額；3/5 起用新金額 | 51-2、D108 |
+| X43 | 同上，但 2/7 按暫停，3/10 恢復 | 暫停前補記 1/5、2/5；3/5 是暫停期間，不補；下次產生日 4/5 | 50-3、A4、D108 |
+| X44 | 同上，但 2/7 刪除設定 | 先補記 1/5、2/5 再刪；兩筆保留，標「固定」、詳情「設定已刪除」 | 50-3、51-4、D108 |
+| X45 | 補記時 1/5 那期帳戶已停用 | PUT／pause：1/5 failed、自動暫停、LINE 通知一次，使用者的修改照存（維持暫停，要另外按恢復）；DELETE：停止補記、照常刪除、不推播 | 53、D108 |
+| X46 | 補記後已達期數或超過結束日 | PUT：依新的結束條件重算（可能回到啟用）；pause：回 200 `ended`；DELETE：照常刪除 | 51-4、D108 |
+| X47 | 修改的驗證失敗（例：期數小於已產生期數） | 400，整個交易回滾，補記也一起回滾；設定不變，下一次排程照樣補 | D108 |
+| X48 | 到期日當天 00:10（排程還沒跑）修改或暫停 | 今天不算逾期：修改後今天這期用新設定立即產生；暫停就不產生 | D93、D108 |
+| X49 | 刪除設定時，另一個分頁開著某筆自動紀錄的編輯表單 | 送出回 409，重新整理後再改（已知取捨） | D109 |
 
 ---
 
@@ -1087,7 +1103,7 @@ GET `/api/recurrings/{id}`：單一筆 `RecurringDto`；不是自己的或不存
 
 | 項目 | 規格 |
 |---|---|
-| 交易 | 建立：`app_user FOR NO KEY UPDATE`＋上限檢查＋INSERT＋稽核同一交易；立即產生另一個交易。產生單一設定：鎖 `app_user` 與設定列 → 每期（occurrence＋紀錄或轉帳）→ 更新設定 → 稽核（自動暫停時）同一交易，LINE 推播與預算檢查在提交之後。修改、暫停、恢復、刪除：各自單一交易（`DbTx.RunAsync`）。V007 單一交易 |
+| 交易 | 建立：`app_user FOR NO KEY UPDATE`＋上限檢查＋INSERT＋稽核同一交易；立即產生另一個交易。產生單一設定：鎖 `app_user` 與設定列 → 每期（occurrence＋紀錄或轉帳）→ 更新設定 → 稽核（自動暫停時）同一交易，LINE 推播與預算檢查在提交之後。修改、暫停、恢復、刪除：各自單一交易（`DbTx.RunAsync`）；修改、暫停、刪除的逾期補記在同一個交易裡（D108），LINE 推播與預算檢查在提交之後。V007 單一交易 |
 | 併發與鎖定 | 每一期的唯一性：`recurring_occurrence` 主鍵＋`ON CONFLICT DO NOTHING`。同一設定的序列化：`SELECT … FOR UPDATE`（每筆設定一列，不影響別人）。鎖順序一律 `app_user` → 設定列（刪除帳號 `FOR UPDATE`、建立 `FOR NO KEY UPDATE`、其他 `FOR KEY SHARE`），不會死結。整個工作的互斥：`job_run`。修改用 xmin 樂觀鎖。帳戶或分類在產生的同一瞬間被停用：產生先拿到鎖就照常寫入（視為停用前記的），之後的期數依 D95 處理 |
 | 索引與效能 | `ix_recurring_due`（排程撈到期設定，部分索引只含 active）、`ix_recurring_user`（清單、上限、卡片）、`ix_recurring_account`／`ix_recurring_to_account`／`ix_recurring_main`／`ix_recurring_sub`（刪除檢查與 recurringCount，也是外鍵檢查所需）、`ix_record_recurring`／`ix_transfer_recurring`（刪除設定時清連結、詳情連結）。資料量：每人 ≤ 50 筆，每天每筆 ≤ 1 期。目標：排程一次 < 60 秒（Scheduler 嘗試期限 630 秒）；`/api/recurrings` p95 < 300 ms；`/api/dashboard` 維持 p95 < 500 ms（卡片計算在記憶體展開，最多 50 筆 × 2 期） |
 | 一致性 | 自動紀錄經過同一個 `RecordService`／`TransferService`，統計不改程式。整合測試：同一份資料，手動記一筆 vs 自動產生一筆，報表、儀表板、預算使用率、帳戶餘額、CSV（除來源、建立時間外）完全相同（成功標準 3） |
@@ -1212,4 +1228,136 @@ public record GenerateResult(int Generated, int Failed, int Skipped, bool Expens
 | T-32 | 全部 | 部署 V007（含既有資料）；回復；再套用；再回復後回復 V006 | 3.5 前後查詢相同；`zz_v007_*` 有留存；每步成功 |
 | T-33 | 全部 | 測試環境多建一張指向 app_user 但未歸類外鍵的表再部署 | V007 回滾，資料庫仍是 V006 結構 |
 | T-34 | 全部 | 用 SQL 寫入不合法資料（3.3 驗證的 33 種） | 全部被資料庫擋下 |
+| T-35 | 50-3、51-2（v1.1） | X41、X42：漏跑 2 期後只改備註、改金額，再跑排程 | 1/5、2/5 各 1 筆、用舊金額；3/5 用新內容；3.5「不漏」「不重」查詢通過 |
+| T-36 | 50-3、A4（v1.1） | X43：漏跑 2 期後暫停，跨過 1 個到期日再恢復 | 1/5、2/5 各 1 筆；暫停期間那期 0 筆 |
+| T-37 | 50-3、51-4（v1.1） | X44：漏跑 2 期後刪除 | 2 筆保留、`recurring_id` NULL、來源 recurring |
+| T-38 | 53（v1.1） | X45：補記時帳戶已停用，分別 PUT、pause、DELETE | PUT／pause：failed、自動暫停、LINE 1 則、修改內容已存；DELETE：不推播、設定已刪 |
+| T-39 | 50-2（v1.1） | 排程與 PUT 同時處理同一筆逾期設定 | 每期仍只 1 筆；後到者看到已補完 |
+| T-40 | 51（v1.1） | X47、X48、X49 | 依第 6 節 |
 | 安全 | — | IDOR（查、改、暫停、恢復、刪除別人的設定；把自己的紀錄 recurring_id 指到別人的設定）；CSRF（不帶 Antiforgery）；備註 XSS；直接呼叫 `/internal/jobs/recurring` 不帶 OIDC；API 帶 `ownerId` | 404／外鍵擋／400／編碼顯示／401 或 403／參數被忽略 |
+
+---
+
+## 10. v1.1 修訂：QA 缺陷裁定（2026-12-09）
+
+依據：QA 報告 [`docs/qa/AllMoneyBack-固定收支QA測試報告.md`](../qa/AllMoneyBack-固定收支QA測試報告.md)（PR #30，測試標的 PR #29 head `0d539cf`）第 3、6、7 節。
+
+### 10.1 裁定總表
+
+| 項目 | 嚴重度 | 判定 | 結論 | 決策 |
+|---|---|---|---|---|
+| BUG-R01 修改設定吞掉漏跑的期數 | Major | **規格錯誤**（Dev 照 D96 實作，問題在規格） | 修改、暫停、刪除前，先用舊設定把逾期期數補記到昨天，再做使用者的動作 | D108 |
+| BUG-R02 刪設定讓已開的紀錄表單 409 | Minor | 已知取捨 | 不修，寫入規格（CfSun 2026-12-09 同意） | D109 |
+| 刪除確認視窗的 N 偏大（QA 6、7 節） | Minor | 規格不清 | 確認文字不顯示筆數 | D110 |
+| 一次補記超過 400 期會一直失敗（QA 6 節） | — | 已知限制 | 不處理。每月設定要漏跑約 33 年才會發生，正常資料到不了；真的發生時 Error log 會出現 | — |
+| 排程內 `BudgetService.CheckAsync` 丟例外（QA 6 節） | — | 已知限制 | 不處理。只影響那位使用者那一次的預算提醒，紀錄本身已提交；log 有 Error | — |
+
+**BUG-R01 為什麼是規格錯誤**：D96 寫「下次產生日一律＝不早於 max(開始日, 今天) 的第一個到期日」，原意是處理 A3（建立不補過去）與 A4（暫停期間不補）。但它沒有區分「排程漏跑留下的逾期期數」，所以修改時直接從今天起算，把漏跑的期數跳過去，違反 US-50-3「漏跑會補」與成功標準 1「遺漏 0 筆」。同樣的問題也出在**暫停**（`next_due_date` 直接設 NULL，逾期期數一起消失；之後恢復從今天起算，所以 QA 看到的是「恢復後沒補」）與**刪除**（逾期期數還沒產生設定就沒了）。三個動作一起修。
+
+**QA 提的另一個做法「有逾期期數時不重算」不採用**：逾期期數會等排程用**新設定**產生，違反 US-51-2「只影響之後的到期日」（例：2/7 把房租從 15,000 改成 16,000，1/5、2/5 那兩期應該是 15,000），而且暫停、刪除的問題仍在。
+
+### 10.2 逾期補記規則（D108）
+
+**名詞**：逾期期數＝設定 `status = 'active'` 且 `next_due_date < 今天`（台北日期）時，從 `next_due_date` 到昨天之間的所有到期日。正常情況下排程每天 00:30 會處理完，只有排程漏跑、失敗，或那一筆設定在排程中出錯（X10）時才會有。
+
+| 動作 | 什麼時候補記 | 補記遇到帳戶或分類停用（D95） | 補記後 |
+|---|---|---|---|
+| `PUT` 修改 | 鎖設定列、檢查 version 之後，驗證新設定之前 | 那一期 failed、設定自動暫停、稽核 `RECURRING_AUTO_PAUSE`（來源 WEB）、提交後推 LINE 一次，**和排程完全相同** | 驗證新設定（期數下限用補記後的 `generated_count`）→ 套用 → 依 D96 從今天起算；補記時自動暫停的維持 `paused` |
+| `pause` 暫停 | 鎖設定列之後 | 同上 | 還是 `active` 才改成使用者暫停；已自動暫停就回 200（`paused_by='system'`）；已結束就回 200 `ended`（不回 422，否則補記會被回滾） |
+| `DELETE` 刪除 | 鎖設定列之後，清連結之前 | 停止補記，不寫 failed、不暫停、不推播（設定馬上就刪了） | 照常清除連結並刪除（補記出來的紀錄一起清掉 `recurring_id`、保留來源 `recurring`） |
+| `resume` 恢復 | **不補記** | — | 暫停的設定 `next_due_date` 為 NULL，沒有逾期期數：暫停前已在 `pause` 時補過，暫停期間的期數依 A4 不補 |
+| `POST` 建立 | 不適用 | — | 新設定沒有過去的期數（A3） |
+
+共通規則：
+
+1. **用舊設定**：補記在套用使用者的新內容**之前**，金額、分類、帳戶、備註、頻率都是修改前的值。
+2. **補到昨天為止**：今天這一期不算逾期，照 D93 跟著使用者的動作走（修改後用新設定立即產生；暫停就不產生）。這也和畫面一致：清單上下次產生日是今天，使用者看到的就是「還沒記」。
+3. **同一個交易**：補記和使用者的動作要嘛一起成功、要嘛一起回滾。驗證失敗（400／422）或任何例外 → 整個回滾，設定與每期紀錄都沒變，下一次排程照樣會補，不會遺漏。LINE 推播與預算檢查在提交之後。
+4. **和排程共用程式**：補記就是 2.3 的迴圈，上限日期改成「昨天」。每一期一樣「先佔位再寫入」，排程同時在處理同一筆時，後到者在 `FOR UPDATE` 等待，之後看到 `next_due_date` 已往後推或撞主鍵而跳過，不會重複。
+5. **預算提醒**：補記或立即產生只要有支出，提交後呼叫一次 `BudgetService.CheckAsync`（G5：一次請求最多一次）。
+6. **稽核**：每一期照舊不寫 `audit_log`（D104，`recurring_occurrence` 就是紀錄）。`RECURRING_UPDATE`、`RECURRING_PAUSE` 的 before 取**補記之後**的狀態，讓差異只反映使用者的修改。
+7. **版本**：version 在補記**之前**檢查，所以補記改了 xmin 不會讓這次請求自己 409；其他分頁開著的表單照 D105 會 409。
+
+修改（`PUT`）的流程：
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 使用者
+  participant RS as RecurringService
+  participant DB as PostgreSQL
+  U->>RS: PUT /api/recurrings/{id}（新內容、version）
+  RS->>DB: BEGIN；app_user FOR KEY SHARE；recurring_rule FOR UPDATE
+  RS->>RS: version 不符 → 409（回滾）
+  opt status = active 且 next_due_date < 今天
+    RS->>DB: 補記迴圈（2.3，上限＝昨天，用舊設定）：每期 occurrence ＋ 紀錄／轉帳
+    RS->>DB: UPDATE 設定（last_due_date、generated_count、next_due_date、status，或自動暫停）
+    RS->>DB: 重新讀取並鎖定設定列（取得新的追蹤實體）
+  end
+  RS->>RS: 驗證新內容（期數下限用補記後的值）、帳戶與分類 → 400／422（整個回滾）
+  RS->>DB: 套用新內容；非暫停 → 依 D96 從今天起算；UPDATE＋稽核 RECURRING_UPDATE
+  RS->>DB: COMMIT
+  opt 補記時自動暫停
+    RS->>U: LINE 推播一次（交易外）
+  end
+  opt 下次產生日＝今天
+    RS->>RS: GenerateRuleAsync(id, today)（D93，另一個交易，用新設定）
+  end
+  RS->>RS: 補記或立即產生有支出 → BudgetService.CheckAsync 一次
+  RS-->>U: 200 RecurringDto（caughtUpCount、generatedToday）
+```
+
+### 10.3 BUG-R02（D109）
+
+- 行為維持現狀：刪除設定時 `UPDATE ledger_record／account_transfer SET recurring_id = NULL`，那些紀錄的 xmin 會變，已經開著的紀錄編輯表單送出回 409「資料已被其他人修改，請重新整理」。
+- 發生條件：同一個人在一個分頁開著某筆**自動紀錄**的編輯表單，同時在另一個分頁刪掉那筆固定收支。只有本人能刪自己的設定，影響是「重新整理一次」，不會遺失或寫錯資料。
+- QA 的重現測試 QA-02 改成驗證「回 409」（記錄已知行為），拿掉 `KnownDefect` 與 `Explicit`。
+
+### 10.4 前端
+
+- `PUT`、`pause` 回應 `caughtUpCount > 0` 時，提示加「另補記了 N 筆之前漏記的紀錄」（5.8）。
+- 回應的 `status = 'paused'` 且 `pausedBy = 'system'`（補記時自動暫停）時，提示「補記時發現{pauseReason}，這筆已自動暫停，請修正後按恢復」，清單照 M3 顯示。
+- 刪除確認視窗改用 D110 的文字。
+- 刪除回應仍是 204；補記出來的紀錄在紀錄列表就看得到，不另外提示。
+
+### 10.5 資料庫與部署
+
+- **不需要新的 Migration**，V007 結構不變：`next_due_date > last_due_date` 的 CHECK、occurrence 主鍵都照舊適用。
+- PR #29 尚未上線，沒有既有資料受 BUG-R01 影響，不需要補資料的腳本。
+
+---
+
+## 11. Dev 修正清單（v1.1）
+
+修正在 PR #29 的分支（`claude/project-thread-6ktfwr`）上進行。完成後拿掉 QA 測試檔 `QaRecurringTests.cs` 對應測試的 `Explicit`。
+
+| 順序 | 項目 | 嚴重度 | 類型 | 規格結論（章節） | 要改的地方 |
+|---|---|---|---|---|---|
+| 1 | BUG-R01 | Major | 規格錯誤 → 已修訂 | 修改、暫停、刪除前用舊設定補記到昨天（D108、10.2） | `RecurringService`：抽出交易內的補記方法（見下方說明）；`UpdateAsync`、`PauseAsync`、`DeleteAsync` 呼叫它；`RecurringDto.CaughtUpCount`；`recurring.js` 提示文字 |
+| 2 | BUG-R02 | Minor | 已知取捨 → 不修 | D109、10.3 | 只改測試：QA-02 改驗證 409，拿掉 `KnownDefect`、`Explicit` |
+| 3 | 刪除確認文字 | Minor | 規格不清 → 已補 | D110 | `recurring.js` 確認視窗文字 |
+| 4 | 測試 | — | 新增 | 第 9 節 T-35～T-40、第 6 節 X41～X49 | `RecurringServiceTests`（或同類檔案）；QA-01 拿掉 `Explicit` 後應通過 |
+
+**BUG-R01 實作說明**
+
+1. 把 `GenerateRuleAsync` 裡「鎖完之後的迴圈」抽成交易內方法，例如：
+
+   ```csharp
+   // 呼叫前：已在交易內、已鎖 app_user（KEY SHARE）與設定列（FOR UPDATE）
+   private Task<CatchUpResult> GenerateLockedAsync(
+       RecurringRule rule, UserStatus userStatus, DateOnly upTo,
+       CatchUpMode mode,              // Scheduler | Request | Delete
+       string auditSource,            // Scheduler → JOB；Request → WEB
+       CancellationToken ct);
+   // 回傳：GenerateResult ＋ 需要在提交後推播的 (name, amount, reason)?
+   ```
+
+   - `GenerateRuleAsync(id, today)`：維持現有行為，內部改呼叫 `GenerateLockedAsync(rule, status, today, Scheduler, Job)`，提交後推播。
+   - `UpdateAsync`、`PauseAsync`：鎖完、檢查 version 後，`if (rule.Status == Active && rule.NextDueDate < today)` 呼叫 `GenerateLockedAsync(rule, status, today.AddDays(-1), Request, Web)`。
+   - `DeleteAsync`：同上但 `mode = Delete`：遇到帳戶或分類停用就停止迴圈，不寫 failed、不更新設定、不寫 `RECURRING_AUTO_PAUSE`、不推播。
+2. **補記之後一定要重新 `LockRuleAsync` 取得新的追蹤實體**：補記用 `ExecuteUpdateAsync` 改了設定列（xmin 已變），`RecordService`／`TransferService` 也會 `ClearTracker()`。沿用舊實體 `SaveChangesAsync` 會丟 `DbUpdateConcurrencyException`，被誤轉成 409。version 檢查只在補記之前做一次。
+3. `UpdateAsync` 的 `Validate(input, today, rule)` 要用重新讀取後的 `rule`（`GeneratedCount` 已含補記），`before` 稽核快照也在補記之後取。
+4. `PauseAsync`：補記後若 `Status` 已是 `Ended` 或 `Paused`，直接提交並回目前狀態（200），不要丟 `RECURRING_ENDED`，否則補記會被回滾。
+5. 推播與預算：提交後才推 LINE（補記自動暫停時）；補記或立即產生有支出就呼叫一次 `BudgetService.CheckAsync`（兩者合計最多一次）。
+6. `ResumeAsync`、`CreateWithReplayAsync`、`RunDailyAsync` 不用改。
+7. `CaughtUpCount` 只在 `PUT`、`pause` 回應給值（補記出來的 generated 期數），其他回應為 null。
