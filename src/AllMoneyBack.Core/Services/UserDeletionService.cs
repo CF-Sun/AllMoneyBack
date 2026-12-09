@@ -12,6 +12,9 @@ public record DeletionSummary(int Records, int TrashRecords, int Accounts, int C
 {
     /// <summary>[新增] V006：轉帳筆數（含垃圾桶）</summary>
     public int Transfers { get; init; }
+
+    /// <summary>[新增] V007：固定收支設定筆數（不論狀態，D106）</summary>
+    public int Recurrings { get; init; }
 }
 
 /// <summary>amb_delete_user 回傳的實際刪除筆數</summary>
@@ -21,6 +24,9 @@ public record DeletionResult(long Records, long TrashRecords, long Accounts, lon
     public long Transfers { get; init; }
 
     public long TrashTransfers { get; init; }
+
+    /// <summary>[新增] V007（D106）</summary>
+    public long Recurrings { get; init; }
 }
 
 /// <summary>
@@ -52,7 +58,8 @@ public class UserDeletionService(IAppDb db, ILogger<UserDeletionService> logger)
         var alerts = await db.BudgetAlerts.CountAsync(b => b.UserId == userId, ct);
         var setting = await db.UserSettings.AnyAsync(s => s.UserId == userId, ct);
         var transfers = await db.Transfers.CountAsync(t => t.UserId == userId, ct);
-        return new DeletionSummary(records, trash, accounts, chats, alerts, setting) { Transfers = transfers };
+        var recurrings = await db.RecurringRules.CountAsync(r => r.UserId == userId, ct); // [新增] V007
+        return new DeletionSummary(records, trash, accounts, chats, alerts, setting) { Transfers = transfers, Recurrings = recurrings };
     }
 
     /// <summary>

@@ -75,7 +75,10 @@ public static class RecordSources
     public const string WebChat = "web_chat";
     public const string WebForm = "web_form";
 
-    public static readonly IReadOnlyList<string> All = [Line, WebChat, WebForm];
+    /// <summary>[新增] V007：固定收支自動產生（A6、D89）。API 無法寫入，只有 RecurringService 會用</summary>
+    public const string Recurring = "recurring";
+
+    public static readonly IReadOnlyList<string> All = [Line, WebChat, WebForm, Recurring]; // [調整] V007 加 recurring
 }
 
 public class AppUser
@@ -152,6 +155,9 @@ public class LedgerRecord
     /// <summary>[新增] V006：有值＝這筆是該轉帳的手續費（D65）</summary>
     public Guid? TransferId { get; set; }
 
+    /// <summary>[新增] V007：產生這筆的固定收支；刪除設定後為 NULL（D89、Q3）</summary>
+    public Guid? RecurringId { get; set; }
+
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -200,6 +206,10 @@ public class AccountTransfer
     public string? Note { get; set; }
     public string Source { get; set; } = RecordSources.WebForm;
     public Guid? ClientRequestId { get; set; }
+
+    /// <summary>[新增] V007：產生這筆的固定收支；刪除設定後為 NULL（D89）</summary>
+    public Guid? RecurringId { get; set; }
+
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -209,6 +219,108 @@ public class AccountTransfer
 
     public FundAccount? FromAccount { get; set; }
     public FundAccount? ToAccount { get; set; }
+}
+
+/// <summary>[新增] V007 固定收支狀態（D96）</summary>
+public static class RecurringStatus
+{
+    public const string Active = "active";
+    public const string Paused = "paused";
+    public const string Ended = "ended";
+}
+
+/// <summary>[新增] V007 頻率</summary>
+public static class RecurringFrequency
+{
+    public const string Monthly = "monthly";
+    public const string Yearly = "yearly";
+}
+
+/// <summary>[新增] V007 結束條件</summary>
+public static class RecurringEndType
+{
+    public const string Never = "never";
+    public const string Until = "until";
+    public const string Count = "count";
+}
+
+/// <summary>[新增] V007 暫停者：使用者自己，或產生失敗時系統自動暫停（D95）</summary>
+public static class RecurringPausedBy
+{
+    public const string User = "user";
+    public const string System = "system";
+}
+
+/// <summary>[新增] V007 一期的處理結果（D88）</summary>
+public static class OccurrenceOutcome
+{
+    public const string Generated = "generated";
+    public const string Failed = "failed";
+    public const string Skipped = "skipped";
+}
+
+/// <summary>
+/// [新增] 固定收支設定（recurring_rule，V007，D87）。TxnType 為 null＝轉帳（AccountId 轉出、ToAccountId 轉入）。
+/// 只有本人看得到（A1）。
+/// </summary>
+public class RecurringRule
+{
+    public Guid Id { get; set; }
+    public long UserId { get; set; }
+
+    /// <summary>1 支出、2 收入、null 轉帳</summary>
+    public TxnType? TxnType { get; set; }
+
+    public int Amount { get; set; }
+    public int? MainCategoryId { get; set; }
+    public int? SubCategoryId { get; set; }
+
+    /// <summary>收支的帳戶；轉帳的轉出帳戶</summary>
+    public int AccountId { get; set; }
+
+    /// <summary>只有轉帳：轉入帳戶</summary>
+    public int? ToAccountId { get; set; }
+
+    public string? Note { get; set; }
+    public string Frequency { get; set; } = RecurringFrequency.Monthly;
+    public short? MonthOfYear { get; set; }
+    public short DayOfMonth { get; set; }
+    public DateOnly StartDate { get; set; }
+    public string EndType { get; set; } = RecurringEndType.Never;
+    public DateOnly? EndDate { get; set; }
+    public short? TotalCount { get; set; }
+    public short GeneratedCount { get; set; }
+    public DateOnly? LastDueDate { get; set; }
+    public DateOnly? NextDueDate { get; set; }
+    public string Status { get; set; } = RecurringStatus.Active;
+    public string? PausedBy { get; set; }
+    public string? PauseReason { get; set; }
+    public DateTimeOffset? PausedAt { get; set; }
+    public Guid? ClientRequestId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>PostgreSQL xmin，樂觀鎖（D105）</summary>
+    public uint Version { get; set; }
+
+    public bool IsTransfer => TxnType is null;
+
+    public MainCategory? MainCategory { get; set; }
+    public SubCategory? SubCategory { get; set; }
+    public FundAccount? Account { get; set; }
+    public FundAccount? ToAccount { get; set; }
+}
+
+/// <summary>[新增] 一期的處理紀錄（recurring_occurrence，V007，D88）：主鍵 (RecurringId, DueDate) 保證每期最多處理一次</summary>
+public class RecurringOccurrence
+{
+    public Guid RecurringId { get; set; }
+    public DateOnly DueDate { get; set; }
+    public string Outcome { get; set; } = OccurrenceOutcome.Generated;
+    public Guid? RecordId { get; set; }
+    public Guid? TransferId { get; set; }
+    public string? Message { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public class UserSetting

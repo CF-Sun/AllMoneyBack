@@ -31,6 +31,9 @@ public record TransferDto(
 
     /// <summary>只有列表帶 accountId 時：in／out</summary>
     public string? Direction { get; init; }
+
+    /// <summary>[新增] V007：產生這筆的固定收支（設定已刪除時為 null，D100、Q3）</summary>
+    public RecurringRef? Recurring { get; init; }
 }
 
 /// <summary>轉帳列表篩選（只查自己，沒有 ownerId，D72）</summary>
@@ -62,6 +65,12 @@ public record TransferInput
 
     public string? Note { get; init; }
     public Guid? ClientRequestId { get; init; }
+
+    /// <summary>[新增] V007：預先產生的轉帳 id（固定收支先佔位再寫入）；null＝由這裡產生。只用於新增</summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>[新增] V007：產生這筆的固定收支，來源必須是 recurring（D89）。只用於新增</summary>
+    public Guid? RecurringId { get; init; }
 }
 
 /// <summary>
@@ -131,13 +140,21 @@ public class TransferService(IAppDb db, AuditService audit, AppTime time, ILogge
 
     private async Task<List<TransferDto>> ToDtosAsync(IReadOnlyList<AccountTransfer> rows, CancellationToken ct)
     {
+        // [新增] V007：固定收支名稱（轉帳只有本人看得到，D72）
+        var names = new Dictionary<Guid, string>();
+        foreach (var g in rows.Where(t => t.RecurringId != null).GroupBy(t => t.UserId))
+            foreach (var kv in await RecurringService.NamesAsync(db, g.Key, g.Select(t => t.RecurringId!.Value).Distinct().ToList(), ct))
+                names[kv.Key] = kv.Value;
         var ids = rows.Select(t => t.Id).ToList();
         var fees = ids.Count == 0
             ? new Dictionary<Guid, LedgerRecord>()
             : await db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory)
                 .Where(r => r.TransferId != null && ids.Contains(r.TransferId.Value))
                 .ToDictionaryAsync(r => r.TransferId!.Value, ct);
-        return rows.Select(t => ToDto(t, fees.GetValueOrDefault(t.Id))).ToList();
+        return rows.Select(t => ToDto(t, fees.GetValueOrDefault(t.Id)) with
+        {
+            Recurring = t.RecurringId is { } rid && names.TryGetValue(rid, out var name) ? new RecurringRef(rid, name) : null,
+        }).ToList();
     }
 
     public static TransferDto ToDto(AccountTransfer t, LedgerRecord? fee) => new(
@@ -241,6 +258,7 @@ public class TransferService(IAppDb db, AuditService audit, AppTime time, ILogge
         ValidateFee(input.Fee);
         var note = RecordService.NormalizeNote(input.Note);
         if (!RecordSources.All.Contains(source)) throw AppException.Validation("來源不正確");
+        RecordService.EnsureRecurringLink(source, input.RecurringId); // [新增] V007
         await EnsureTransferAccountsAsync(me, input.FromAccountId, input.ToAccountId, null, null, ct);
         var fee = input.Fee ?? 0;
         var feeMain = fee > 0 ? await FeeCategoryAsync(ct) : 0;
@@ -248,7 +266,7 @@ public class TransferService(IAppDb db, AuditService audit, AppTime time, ILogge
         var now = time.UtcNow;
         var t = new AccountTransfer
         {
-            Id = Guid.NewGuid(),
+            Id = input.Id ?? Guid.NewGuid(), // [調整] V007 固定收支預先佔位的 id
             UserId = me,
             TransferDate = input.Date ?? time.Today,
             Amount = input.Amount,
@@ -257,6 +275,7 @@ public class TransferService(IAppDb db, AuditService audit, AppTime time, ILogge
             Note = note,
             Source = source,
             ClientRequestId = input.ClientRequestId,
+            RecurringId = input.RecurringId, // [新增] V007
             CreatedAt = now,
             UpdatedAt = now,
         };

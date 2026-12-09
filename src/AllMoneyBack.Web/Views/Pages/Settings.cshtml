@@ -38,7 +38,19 @@
                 <button type="submit" class="pressable h-11 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white hover:bg-green-700">新增</button>
             </form>
         </div>
-        <p class="mt-1.5 px-2 text-xs text-gray-500">帳戶是錢放在哪裡（現金、郵局、信用卡）。每筆紀錄都要選帳戶，沒指定時記到「預設」帳戶。用過的帳戶（紀錄或轉帳）只能停用不能刪除。目前餘額＝期初＋收入－支出＋轉入－轉出，算到今天，只有你自己看得到。</p>
+        <p class="mt-1.5 px-2 text-xs text-gray-500">帳戶是錢放在哪裡（現金、郵局、信用卡）。每筆紀錄都要選帳戶，沒指定時記到「預設」帳戶。用過的帳戶（紀錄、轉帳或固定收支）只能停用不能刪除。目前餘額＝期初＋收入－支出＋轉入－轉出，算到今天，只有你自己看得到。</p>
+    </section>
+
+    @* [新增] 固定收支（US-49～US-55，SA 固定收支 5.1、5.4）：每月或每年自動記帳，只有自己看得到 *@
+    <section id="recurring" class="scroll-mt-20">
+        <div class="mb-1.5 flex items-center justify-between px-2">
+            <h2 class="text-[13px] font-semibold text-gray-500">固定收支（<span id="recurring-count">0</span> / 50）</h2>
+            <button type="button" id="add-recurring" class="pressable flex h-9 items-center gap-1 rounded-full px-3 text-sm font-semibold text-green-700 hover:bg-green-50">@Icons.Svg("plus", "h-4 w-4")新增固定收支</button>
+        </div>
+        <div class="rounded-2xl bg-surface p-2 shadow-sm">
+            <ul id="recurring-list" class="divide-y divide-gray-100"><li class="py-6 text-center text-sm text-gray-400">載入中…</li></ul>
+        </div>
+        <p class="mt-1.5 px-2 text-xs text-gray-500">每月或每年固定的收入、支出或帳戶間轉帳，會在到期日（台北時間）自動記一筆，和手動記帳完全一樣。修改只影響之後的到期日；刪除後已記好的紀錄會保留。</p>
     </section>
 
     <section>
@@ -143,4 +155,5 @@
 @section Scripts {
     <script src="/js/settings.js" asp-append-version="true"></script>
     <script src="/js/accounts.js" asp-append-version="true"></script>
+    <script src="/js/recurring.js" asp-append-version="true"></script>
 }

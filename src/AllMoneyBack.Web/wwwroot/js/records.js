@@ -115,9 +115,26 @@
     render();
   }
 
+  // [新增] V007：來源副標；固定收支加 arrow-path 圖示（L1）
+  function sourceLabel(source) {
+    if (source === "line") return " · LINE";
+    if (source === "web_chat") return " · 對話";
+    if (source === "recurring") return ` · <span class="inline-flex items-center gap-0.5 align-middle">${AMBIcon("arrow-path", "h-3 w-3")}固定</span>`;
+    return "";
+  }
+
+  // [新增] V007：本人詳情的固定收支說明（L2、Q3）；別人的紀錄不顯示（L3）
+  function recurringNoteHtml(item) {
+    if (!item || item.source !== "recurring") return "";
+    const body = item.recurring
+      ? `固定收支自動記帳：${esc(item.recurring.name)}<a href="/settings#recurring-${encodeURIComponent(item.recurring.id)}" class="ml-1 font-medium text-green-700 underline underline-offset-2">前往設定</a>`
+      : "固定收支自動記帳（設定已刪除）";
+    return `<p class="mb-4 flex items-center gap-1.5 rounded-xl bg-gray-50 p-3 text-sm text-gray-600">${AMBIcon("arrow-path", "h-4 w-4 shrink-0 text-gray-400")}<span>${body}</span></p>`;
+  }
+
   function rowHtml(r) {
     const income = r.type === "income";
-    const src = r.source === "line" ? " · LINE" : r.source === "web_chat" ? " · 對話" : "";
+    const src = sourceLabel(r.source); // [調整] V007：固定收支 → 「· 固定」（L1）
     const badge = (r.subCategory ? r.subCategory.name : r.mainCategory ? r.mainCategory.name : "").trim().charAt(0) || (income ? "收" : "支");
     return `<div class="record-row flex cursor-pointer items-center gap-3 py-2.5 pl-4 pr-2 transition-colors hover:bg-gray-50 active:bg-gray-100" data-id="${r.id}" role="button" tabindex="0" aria-label="${esc(r.date)} ${esc(r.note || "無備註")} ${TYPE_LABEL[r.type]} ${money(r.amount)}">
       <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${income ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}" aria-hidden="true">${esc(badge)}</span>
@@ -137,7 +154,7 @@
   // [新增] V006 轉帳列（P1）：⇄ 圖示、中性灰色、標題「郵局 → 現金」、金額不加正負號；選了帳戶時標「轉出／轉入」
   function transferRowHtml(t) {
     const dir = t.direction === "in" ? " · 轉入" : t.direction === "out" ? " · 轉出" : "";
-    const src = t.source === "line" ? " · LINE" : t.source === "web_chat" ? " · 對話" : "";
+    const src = sourceLabel(t.source); // [調整] V007（L1）
     const fee = t.fee ? ` · 手續費 ${money(t.fee.amount)}` : "";
     return `<div class="transfer-row flex cursor-pointer items-center gap-3 py-2.5 pl-4 pr-2 transition-colors hover:bg-gray-50 active:bg-gray-100" data-tid="${t.id}" role="button" tabindex="0" aria-label="${esc(t.date)} 轉帳 ${esc(t.fromAccount.name)} 到 ${esc(t.toAccount.name)} ${money(t.amount)}">
       <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500" aria-hidden="true">${AMBIcon("arrows-right-left", "h-[18px] w-[18px]")}</span>
@@ -343,6 +360,7 @@
         <div class="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 sm:hidden" aria-hidden="true"></div>
         <h2 id="form-title" class="mb-1 text-lg font-bold">${readOnly ? "紀錄明細" : rec ? "編輯紀錄" : "新增紀錄"}</h2>
         ${rec ? `<p class="mb-4 text-xs text-gray-400">記錄人：${ownerLabel(rec.owner)}${readOnly ? "（只能檢視，不能修改別人的紀錄）" : ""}</p>` : '<div class="mb-4"></div>'}
+        ${rec && !readOnly ? recurringNoteHtml(rec) : ""}
         ${feeLocked ? '<p class="mb-4 rounded-xl bg-gray-50 p-3 text-sm text-gray-600">這筆是轉帳手續費：金額、日期、帳戶請到轉帳修改。<button type="button" class="goto-transfer ml-1 font-medium text-green-700 underline underline-offset-2">到轉帳修改</button></p>' : ""}
         <div class="space-y-4">
           <div class="grid grid-cols-2 gap-3">
@@ -554,6 +572,7 @@
       <form class="sheet-in sheet-pad max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-surface px-5 pt-3 shadow-xl sm:rounded-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="tform-title" novalidate>
         <div class="mx-auto mb-3 h-1.5 w-10 rounded-full bg-gray-300 sm:hidden" aria-hidden="true"></div>
         <h2 id="tform-title" class="mb-4 text-lg font-bold">${tr ? "編輯轉帳" : "新增轉帳"}</h2>
+        ${recurringNoteHtml(tr)}
         <div class="space-y-4">
           ${
             tr

@@ -41,6 +41,14 @@ public static class DbErrors
         };
     }
 
+    /// <summary>[新增] V007：固定收支帳戶的複合外鍵名稱（刪除帳戶並發撞到時回 409，D99）</summary>
+    public const string RecurringAccountFk = "fk_recurring_account";
+
+    public const string RecurringToAccountFk = "fk_recurring_to_account";
+
+    public static bool IsRecurringAccountFk(DbUpdateException ex)
+        => IsForeignKeyViolation(ex) && ConstraintName(ex) is RecurringAccountFk or RecurringToAccountFk;
+
     /// <summary>[新增] 等不到鎖（SET LOCAL lock_timeout 逾時，隱私權政策與刪除帳號 SA D60）</summary>
     public const string LockNotAvailable = "55P03";
 

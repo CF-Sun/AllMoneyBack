@@ -232,7 +232,7 @@ public class MigrationRunnerTests
             Assert.That(await ScalarAsync("SELECT count(*) FROM txn_sub_category"), Is.EqualTo(4), "收入 現金/泌乳、現金/臨托；支出 現金/臨托；沒用到的支出「泌乳」掛排序第一的主分類");
             Assert.That(await ScalarAsync("SELECT monthly_budget FROM user_setting"), Is.EqualTo(20000));
             Assert.That(await ScalarAsync("SELECT count(*) FROM user_setting WHERE push_daily = false AND push_monthly = true"), Is.EqualTo(1));
-            Assert.That(await ScalarAsync("SELECT count(*) FROM audit_log WHERE source = 'MIGRATION' AND action NOT IN ('CATEGORY_TREE_CONVERT', 'ACCOUNT_CONVERT', 'BALANCE_TRANSFER_INSTALL')"), Is.EqualTo(1), "V003／V004 在空資料庫也會留一筆轉換摘要，不算在搬遷程式內");
+            Assert.That(await ScalarAsync("SELECT count(*) FROM audit_log WHERE source = 'MIGRATION' AND action NOT IN ('CATEGORY_TREE_CONVERT', 'ACCOUNT_CONVERT', 'BALANCE_TRANSFER_INSTALL', 'RECURRING_INSTALL')"), Is.EqualTo(1), "V003／V004 在空資料庫也會留一筆轉換摘要，不算在搬遷程式內");
             // [新增] V004（SA 子帳戶 3.6）：全部紀錄掛主管理員的預設帳戶
             Assert.That(report.DefaultAccount, Is.Not.Null);
             Assert.That(report.DefaultAccount!.Name, Is.EqualTo("現金"));

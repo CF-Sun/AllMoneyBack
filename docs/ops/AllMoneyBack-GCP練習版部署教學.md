@@ -91,7 +91,7 @@ flowchart LR
 | Secret Manager | 約 0～0.4 | 6 個有效版本（每個帳單帳戶前 6 個免費） |
 | KMS | 約 0.06 | 1 把金鑰 1 個版本 |
 | Logging / Monitoring | 0 | 在免費額度內 |
-| Cloud Scheduler | 約 0.1 | 4 個工作，前 3 個免費 |
+| Cloud Scheduler | 約 0.2 | 5 個工作，前 3 個免費（每個約 0.1） |
 | Artifact Registry | 約 0～0.2 | 映像超過 0.5 GB 才收費 |
 | 固定 IP 位址 | 0～數元 | 依 GCP 當時 IP 計價規則 |
 | **合計** | **約 37～45**（約 NT$1,200～1,450） | |
@@ -823,7 +823,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 |---|---|---|
 | **LINE Login Callback URL** | 確認已有 `https://allmoneyback.howhan.com.tw/auth/line/callback`（第 14 節表格）；網域登入測試成功、12.3 鎖直連後，可把 `*.run.app/auth/line/callback` 那一行刪掉 | LINE Developers → LINE Login Channel → 「LINE Login」分頁 → Callback URL |
 | **Cloud Run 環境變數** | `App__BaseUrl`、`Jobs__Audience` 應該是 `https://allmoneyback.howhan.com.tw`（10.1 第 5 步已這樣設）。若當時填的是 run.app，改成網域後按「部署」 | 搜尋列「Cloud Run」→ `allmoneyback` →「編輯並部署新修訂版本」→「容器」→「變數與密鑰」 |
-| **Cloud Scheduler 4 個排程** | 目標網址須是 `https://allmoneyback.howhan.com.tw/internal/jobs/...`，「目標對象（Audience）」是 `https://allmoneyback.howhan.com.tw`（第 15 節）；若曾填 run.app 網址要改，否則 12.3 鎖直連後排程會 404 | 搜尋列「Cloud Scheduler」→ 每個工作「編輯」 |
+| **Cloud Scheduler 5 個排程** | 目標網址須是 `https://allmoneyback.howhan.com.tw/internal/jobs/...`，「目標對象（Audience）」是 `https://allmoneyback.howhan.com.tw`（第 15 節）；若曾填 run.app 網址要改，否則 12.3 鎖直連後排程會 404 | 搜尋列「Cloud Scheduler」→ 每個工作「編輯」 |
 | **12.3 鎖直連** | 網域用 `https://allmoneyback.howhan.com.tw/auth/login` 能登入並開啟頁面後再鎖（鎖了以後 `*.run.app` 不能再用） | 12.3 |
 | **LINE Bot Webhook** | 切換當天才改（第 14、17 節） | LINE Developers → Messaging API |
 
@@ -899,11 +899,11 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 ---
 
-## 15. Cloud Scheduler（4 個排程）
+## 15. Cloud Scheduler（5 個排程）
 
 > 排程經由網域（ALB）呼叫，所以必須在第 12 節憑證 ACTIVE 之後才會成功。程式會驗證 OIDC token 的 audience（`Jobs__Audience`）與簽發帳號（`Jobs__ServiceAccountEmail`），外人無法直接呼叫。
 
-**☰ → Cloud Scheduler → 建立工作（Create job）**，做 4 次。每次共用下列設定：
+**☰ → Cloud Scheduler → 建立工作（Create job）**，做 5 次。每次共用下列設定：
 
 | 欄位 | 值 |
 |---|---|
@@ -923,6 +923,9 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 | `amb-purge-trash` | `0 4 * * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/purge-trash` |
 | `amb-push-daily` | `0 22 * * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/push-daily` |
 | `amb-push-monthly` | `0 9 1 * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/push-monthly` |
+| `amb-recurring` | `30 0,5 * * *` | `https://allmoneyback.howhan.com.tw/internal/jobs/recurring` |
+
+> `amb-recurring`（V007 固定收支自動記帳）每天 00:30 主跑、05:30 再叫一次：前一次成功時程式回 `already-ran`，失敗或卡住超過 12 分鐘才會接手重跑。部署 V007 後才新增這個工作；**回退到 V006 前要先暫停它**（V006 版沒有這個網址，會一直回 404 並重試）。沒建這個工作時固定收支不會每日自動記帳，建好後「強制執行」一次會補到今天。
 
 每個工作按「**繼續**」到「**設定選用設定（Configure optional settings）**」區塊，統一設定：
 
@@ -936,11 +939,11 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 **驗證**：
 
-1. Cloud Scheduler 清單有 4 個工作，狀態皆「已啟用（Enabled）」。
+1. Cloud Scheduler 清單有 5 個工作，狀態皆「已啟用（Enabled）」。
 2. 逐一對每個工作按該列右側「**⋮ → 強制執行（Force run）**」，等 1 分鐘後重新整理，「**上次執行結果（Last run result）**」欄應顯示「**成功（Success）**」（綠色）。
 3. **Cloud Storage → `<BUCKET>` → `backups/`** 資料夾，出現當日 `allmoneyback_YYYYMMDD.sql.gz`。
 
-> 「上次執行結果」若為失敗，點該工作的「記錄」看狀態碼（401／403 見附錄 A）。`push-daily`／`push-monthly` 若當天已推播過，程式會因 `job_run` 去重而略過，屬正常。
+> 「上次執行結果」若為失敗，點該工作的「記錄」看狀態碼（401／403 見附錄 A）。`push-daily`／`push-monthly`／`recurring` 若當天已執行過，程式會因 `job_run` 去重而略過（回 `already-ran`），屬正常。
 
 ---
 
@@ -1091,7 +1094,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 |---|---|---|
 | 停止資料庫（磁碟與備份仍計費） | **SQL → `amb-pg` → 上方「停止（Stop）」** | 約 US$8 |
 | 刪除 4 條轉送規則（IP 保留，DNS 不用改） | **網路服務 → 負載平衡 → `amb-lb` → 「負載平衡元件」→「轉送規則」**，勾選 4 條（`amb-https-ipv4`、`amb-https-ipv6` 與兩條 redirect）→「刪除」 | 約 US$18 |
-| 暫停排程 | **Cloud Scheduler**，每個工作右側「⋮ → 暫停（Pause）」，共 4 個 | 少量 |
+| 暫停排程 | **Cloud Scheduler**，每個工作右側「⋮ → 暫停（Pause）」，共 5 個 | 少量 |
 
 > 未使用中的保留 IP 會按時計費（每個每小時約 0.01 美元），但比轉送規則便宜，而且保留 IP 才不用改 DNS 和重發憑證。Cloud Armor 政策仍會收月費。
 
@@ -1099,7 +1102,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 
 1. **SQL → `amb-pg` →「啟動（Start）」**。
 2. **網路服務 → 負載平衡 → `amb-lb` →「編輯（Edit）」→「前端設定」**，依 11.2 節重新新增前端：HTTPS 443 的 IPv4（選已保留的 `amb-ipv4`）、IPv6（選 `amb-ipv6`），憑證選 `amb-cert`，並勾選「啟用 HTTP 至 HTTPS 重新導向」，按「更新」。
-3. **Cloud Scheduler**：4 個工作各按「⋮ → 繼續（Resume）」。
+3. **Cloud Scheduler**：5 個工作各按「⋮ → 繼續（Resume）」。
 
 **驗證**：瀏覽器開 `https://allmoneyback.howhan.com.tw/auth/login` 顯示登入頁；轉送規則清單又有 4 條。
 
@@ -1135,7 +1138,7 @@ gcloud builds submit --region=asia-east1 --config=/tmp/cb-migrator.yaml .
 - [ ] LINE Login Callback URL 已設定，channel 已 Published，與 Bot 同一個 Provider
 - [ ] 主管理員第一個登入成功，`/admin/users` 可進入
 - [ ] 主管理員對 Bot 傳「查這個月」，Bot 認得同一人（SA 9.4 步驟 8；需 Webhook 已切換）
-- [ ] 4 個排程「強制執行」皆成功；`<BUCKET>/backups/` 出現當日備份檔
+- [ ] 5 個排程「強制執行」皆成功；`<BUCKET>/backups/` 出現當日備份檔
 
 **正式切換（SA 9.4）**
 

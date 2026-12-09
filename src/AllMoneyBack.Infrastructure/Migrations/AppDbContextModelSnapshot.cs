@@ -59,6 +59,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("note");
 
+                    b.Property<Guid?>("RecurringId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recurring_id");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -100,6 +104,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasIndex("FromAccountId", "UserId")
                         .HasDatabaseName("ix_transfer_from");
 
+                    b.HasIndex("RecurringId", "UserId")
+                        .HasDatabaseName("ix_transfer_recurring")
+                        .HasFilter("recurring_id IS NOT NULL");
+
                     b.HasIndex("ToAccountId", "UserId")
                         .HasDatabaseName("ix_transfer_to");
 
@@ -122,7 +130,9 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_account_transfer_diff", "from_account_id <> to_account_id");
 
-                            t.HasCheckConstraint("ck_account_transfer_source", "source IN ('line', 'web_chat', 'web_form')");
+                            t.HasCheckConstraint("ck_account_transfer_source", "source IN ('line', 'web_chat', 'web_form', 'recurring')");
+
+                            t.HasCheckConstraint("ck_transfer_recurring_source", "recurring_id IS NULL OR source = 'recurring'");
                         });
                 });
 
@@ -491,6 +501,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("date")
                         .HasColumnName("record_date");
 
+                    b.Property<Guid?>("RecurringId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recurring_id");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(10)
@@ -536,6 +550,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasDatabaseName("ux_record_owner_client_req")
                         .HasFilter("client_request_id IS NOT NULL");
 
+                    b.HasIndex("RecurringId", "OwnerUserId")
+                        .HasDatabaseName("ix_record_recurring")
+                        .HasFilter("recurring_id IS NOT NULL");
+
                     b.HasIndex("SubCategoryId", "MainCategoryId");
 
                     b.HasIndex("TransferId", "OwnerUserId")
@@ -545,6 +563,12 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                     b.ToTable("ledger_record", null, t =>
                         {
+                            t.HasCheckConstraint("ck_record_recurring_not_fee", "recurring_id IS NULL OR transfer_id IS NULL");
+
+                            t.HasCheckConstraint("ck_record_recurring_source", "recurring_id IS NULL OR source = 'recurring'");
+
+                            t.HasCheckConstraint("ck_record_source", "source IN ('line', 'web_chat', 'web_form', 'recurring')");
+
                             t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1");
                         });
                 });
@@ -625,6 +649,229 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasIndex("UpdatedBy");
 
                     b.ToTable("txn_main_category", (string)null);
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.RecurringOccurrence", b =>
+                {
+                    b.Property<Guid>("RecurringId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recurring_id");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("due_date");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("message");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)")
+                        .HasColumnName("outcome");
+
+                    b.Property<Guid?>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<Guid?>("TransferId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("transfer_id");
+
+                    b.HasKey("RecurringId", "DueDate")
+                        .HasName("recurring_occurrence_pkey");
+
+                    b.ToTable("recurring_occurrence", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_occurrence_outcome", "(outcome = 'generated' AND num_nonnulls(record_id, transfer_id) = 1 AND message IS NULL) OR (outcome IN ('failed', 'skipped') AND record_id IS NULL AND transfer_id IS NULL AND message IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.RecurringRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("account_id");
+
+                    b.Property<int>("Amount")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid?>("ClientRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("client_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<short>("DayOfMonth")
+                        .HasColumnType("smallint")
+                        .HasColumnName("day_of_month");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date")
+                        .HasColumnName("end_date");
+
+                    b.Property<string>("EndType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)")
+                        .HasDefaultValue("never")
+                        .HasColumnName("end_type");
+
+                    b.Property<string>("Frequency")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)")
+                        .HasColumnName("frequency");
+
+                    b.Property<short>("GeneratedCount")
+                        .HasColumnType("smallint")
+                        .HasColumnName("generated_count");
+
+                    b.Property<DateOnly?>("LastDueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("last_due_date");
+
+                    b.Property<int?>("MainCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("main_category_id");
+
+                    b.Property<short?>("MonthOfYear")
+                        .HasColumnType("smallint")
+                        .HasColumnName("month_of_year");
+
+                    b.Property<DateOnly?>("NextDueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("next_due_date");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("note");
+
+                    b.Property<string>("PauseReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("pause_reason");
+
+                    b.Property<DateTimeOffset?>("PausedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paused_at");
+
+                    b.Property<string>("PausedBy")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)")
+                        .HasColumnName("paused_by");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)")
+                        .HasDefaultValue("active")
+                        .HasColumnName("status");
+
+                    b.Property<int?>("SubCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("sub_category_id");
+
+                    b.Property<int?>("ToAccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("to_account_id");
+
+                    b.Property<short?>("TotalCount")
+                        .HasColumnType("smallint")
+                        .HasColumnName("total_count");
+
+                    b.Property<short?>("TxnType")
+                        .HasColumnType("smallint")
+                        .HasColumnName("txn_type");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id")
+                        .HasName("recurring_rule_pkey");
+
+                    b.HasAlternateKey("Id", "UserId")
+                        .HasName("uq_recurring_rule_id_user");
+
+                    b.HasIndex("NextDueDate")
+                        .HasDatabaseName("ix_recurring_due")
+                        .HasFilter("status = 'active'");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_recurring_user");
+
+                    b.HasIndex("AccountId", "UserId")
+                        .HasDatabaseName("ix_recurring_account");
+
+                    b.HasIndex("MainCategoryId", "TxnType")
+                        .HasDatabaseName("ix_recurring_main");
+
+                    b.HasIndex("SubCategoryId", "MainCategoryId")
+                        .HasDatabaseName("ix_recurring_sub");
+
+                    b.HasIndex("ToAccountId", "UserId")
+                        .HasDatabaseName("ix_recurring_to_account");
+
+                    b.HasIndex("UserId", "ClientRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_recurring_user_client_req")
+                        .HasFilter("client_request_id IS NOT NULL");
+
+                    b.ToTable("recurring_rule", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_recurring_amount", "amount BETWEEN 1 AND 99999999");
+
+                            t.HasCheckConstraint("ck_recurring_end", "(end_type = 'never' AND end_date IS NULL AND total_count IS NULL) OR (end_type = 'until' AND end_date IS NOT NULL AND end_date >= start_date AND total_count IS NULL) OR (end_type = 'count' AND end_date IS NULL AND total_count BETWEEN 1 AND 360 AND generated_count <= total_count)");
+
+                            t.HasCheckConstraint("ck_recurring_generated", "generated_count >= 0");
+
+                            t.HasCheckConstraint("ck_recurring_kind", "(txn_type IN (1, 2) AND main_category_id IS NOT NULL AND to_account_id IS NULL) OR (txn_type IS NULL AND main_category_id IS NULL AND sub_category_id IS NULL AND to_account_id IS NOT NULL AND to_account_id <> account_id)");
+
+                            t.HasCheckConstraint("ck_recurring_next", "next_due_date IS NULL OR (next_due_date >= start_date AND (last_due_date IS NULL OR next_due_date > last_due_date))");
+
+                            t.HasCheckConstraint("ck_recurring_schedule", "(frequency = 'monthly' AND month_of_year IS NULL AND day_of_month BETWEEN 1 AND 31) OR (frequency = 'yearly' AND month_of_year BETWEEN 1 AND 12 AND day_of_month BETWEEN 1 AND CASE WHEN month_of_year = 2 THEN 29 WHEN month_of_year IN (4, 6, 9, 11) THEN 30 ELSE 31 END)");
+
+                            t.HasCheckConstraint("ck_recurring_status", "(status = 'active' AND next_due_date IS NOT NULL AND paused_by IS NULL AND pause_reason IS NULL AND paused_at IS NULL) OR (status = 'paused' AND next_due_date IS NULL AND paused_at IS NOT NULL AND (paused_by = 'user' OR (paused_by = 'system' AND pause_reason IS NOT NULL))) OR (status = 'ended' AND next_due_date IS NULL AND paused_by IS NULL AND pause_reason IS NULL AND paused_at IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.SubCategory", b =>
@@ -756,6 +1003,13 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_transfer_from_account");
 
+                    b.HasOne("AllMoneyBack.Core.Domain.RecurringRule", null)
+                        .WithMany()
+                        .HasForeignKey("RecurringId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_transfer_recurring");
+
                     b.HasOne("AllMoneyBack.Core.Domain.FundAccount", "ToAccount")
                         .WithMany()
                         .HasForeignKey("ToAccountId", "UserId")
@@ -839,6 +1093,13 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_record_main_category");
 
+                    b.HasOne("AllMoneyBack.Core.Domain.RecurringRule", null)
+                        .WithMany()
+                        .HasForeignKey("RecurringId", "OwnerUserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_record_recurring");
+
                     b.HasOne("AllMoneyBack.Core.Domain.SubCategory", "SubCategory")
                         .WithMany()
                         .HasForeignKey("SubCategoryId", "MainCategoryId")
@@ -875,6 +1136,63 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasForeignKey("UpdatedBy")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_txn_main_category_updated_by");
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.RecurringOccurrence", b =>
+                {
+                    b.HasOne("AllMoneyBack.Core.Domain.RecurringRule", null)
+                        .WithMany()
+                        .HasForeignKey("RecurringId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_occurrence_recurring");
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.RecurringRule", b =>
+                {
+                    b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_recurring_rule_user_id");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.FundAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_recurring_account");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.MainCategory", "MainCategory")
+                        .WithMany()
+                        .HasForeignKey("MainCategoryId", "TxnType")
+                        .HasPrincipalKey("Id", "TxnType")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_recurring_main_category");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.SubCategory", "SubCategory")
+                        .WithMany()
+                        .HasForeignKey("SubCategoryId", "MainCategoryId")
+                        .HasPrincipalKey("Id", "MainCategoryId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_recurring_sub_category");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.FundAccount", "ToAccount")
+                        .WithMany()
+                        .HasForeignKey("ToAccountId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_recurring_to_account");
+
+                    b.Navigation("Account");
+
+                    b.Navigation("MainCategory");
+
+                    b.Navigation("SubCategory");
+
+                    b.Navigation("ToAccount");
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.SubCategory", b =>

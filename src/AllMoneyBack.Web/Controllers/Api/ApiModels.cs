@@ -150,3 +150,28 @@ public class TransferRequest
     /// <summary>PUT 用：xmin 版本</summary>
     public string? Version { get; set; }
 }
+
+/// <summary>
+/// [新增] V007：POST/PUT /api/recurrings（沒有 owner 欄位，一律為登入者）。
+/// 數字用 int?：小數與非數字由模型繫結擋成 400（與 RecordRequest 相同）；其餘格式與組合規則在 RecurringService 驗證。
+/// </summary>
+public class RecurringRequest
+{
+    public string? Type { get; set; }
+    public int? Amount { get; set; }
+    public int? MainCategoryId { get; set; }
+    public int? SubCategoryId { get; set; }
+    public int? AccountId { get; set; }
+    public int? ToAccountId { get; set; }
+    public string? Note { get; set; }
+    public string? Frequency { get; set; }
+    public int? MonthOfYear { get; set; }
+    public int? DayOfMonth { get; set; }
+    public string? StartDate { get; set; }
+    public string? EndType { get; set; }
+    public string? EndDate { get; set; }
+    public int? TotalCount { get; set; }
+
+    /// <summary>PUT 用：xmin 版本</summary>
+    public string? Version { get; set; }
+}

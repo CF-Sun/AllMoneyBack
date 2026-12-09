@@ -314,7 +314,7 @@ public class BalanceTransferTests : QaBase
         Assert.That(async () => await S.Accounts.DeleteAsync(User.Id, bank), Code(ErrorCodes.AccountInUse));
         await S.Transfers.SoftDeleteAsync(User.Id, t.Id, RecordSources.WebForm);
         var ex = Assert.ThrowsAsync<AppException>(async () => await S.Accounts.DeleteAsync(User.Id, bank));
-        Assert.That(ex!.Message, Does.Contain("紀錄或轉帳"));
+        Assert.That(ex!.Message, Does.Contain("紀錄、轉帳或固定收支")); // [調整] V007 D99 訊息
         var unused = (await S.Accounts.CreateAsync(User.Id, "沒用到")).Id;
         await S.Accounts.DeleteAsync(User.Id, unused);
     }

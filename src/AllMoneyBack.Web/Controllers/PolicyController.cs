@@ -13,7 +13,7 @@ namespace AllMoneyBack.Web.Controllers;
 public class PolicyController(IOptions<OperatorOptions> op) : Controller
 {
     /// <summary>政策內文最後更新日（P3：修改內文時同一個 PR 更新這裡）</summary>
-    public const string LastUpdated = "2026-12-08";
+    public const string LastUpdated = "2026-12-09"; // [調整] V007：隱私權政策、刪除帳號說明加入固定收支設定
 
     [HttpGet("/privacy")]
     public IActionResult Privacy() => View("Privacy", Model());

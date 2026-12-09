@@ -13,6 +13,8 @@ public interface IAppDb
     DbSet<LedgerRecord> Records { get; }
     DbSet<FundAccount> Accounts { get; }
     DbSet<AccountTransfer> Transfers { get; }
+    DbSet<RecurringRule> RecurringRules { get; } // [新增] V007
+    DbSet<RecurringOccurrence> RecurringOccurrences { get; } // [新增] V007
     DbSet<UserSetting> UserSettings { get; }
     DbSet<BudgetAlert> BudgetAlerts { get; }
     DbSet<ChatMessage> ChatMessages { get; }

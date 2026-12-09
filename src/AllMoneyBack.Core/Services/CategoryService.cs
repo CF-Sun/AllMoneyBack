@@ -16,10 +16,11 @@ public record SubCategoryDto(int Id, string Name, int SortOrder, bool IsActive);
 /// <summary>主分類與底下的子分類（GET /api/categories，SA 4.2）</summary>
 public record MainCategoryDto(int Id, string Type, string Name, int SortOrder, bool IsActive, IReadOnlyList<SubCategoryDto> Subs);
 
-/// <summary>維護頁用：多回 recordCount（含垃圾桶）</summary>
-public record AdminSubCategoryDto(int Id, int MainCategoryId, string Name, int SortOrder, bool IsActive, int RecordCount);
+/// <summary>維護頁用：多回 recordCount（含垃圾桶）；[調整] V007 加 recurringCount（全站固定收支筆數，只有數字，D99）</summary>
+public record AdminSubCategoryDto(int Id, int MainCategoryId, string Name, int SortOrder, bool IsActive, int RecordCount, int RecurringCount = 0);
 
-public record AdminMainCategoryDto(int Id, string Type, string Name, int SortOrder, bool IsActive, int RecordCount, IReadOnlyList<AdminSubCategoryDto> Subs);
+public record AdminMainCategoryDto(int Id, string Type, string Name, int SortOrder, bool IsActive, int RecordCount, IReadOnlyList<AdminSubCategoryDto> Subs,
+    int RecurringCount = 0);
 
 /// <summary>某一時間點的分類樹（含停用項目），表單、對話記帳使用</summary>
 public record CategoryTree(IReadOnlyList<MainCategoryDto> Mains)
@@ -118,8 +119,15 @@ public class CategoryService(IAppDb db, AuditService audit, AppTime time)
             .ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var subCounts = await db.Records.Where(r => r.SubCategoryId != null).GroupBy(r => r.SubCategoryId!.Value)
             .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+        // [新增] V007：被固定收支（不論狀態、不論是誰的）用到的筆數，只回數字（A1）
+        var mainRecurring = await db.RecurringRules.Where(r => r.MainCategoryId != null).GroupBy(r => r.MainCategoryId!.Value)
+            .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+        var subRecurring = await db.RecurringRules.Where(r => r.SubCategoryId != null).GroupBy(r => r.SubCategoryId!.Value)
+            .Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         return tree.Select(m => new AdminMainCategoryDto(m.Id, m.Type, m.Name, m.SortOrder, m.IsActive, mainCounts.GetValueOrDefault(m.Id),
-            m.Subs.Select(s => new AdminSubCategoryDto(s.Id, m.Id, s.Name, s.SortOrder, s.IsActive, subCounts.GetValueOrDefault(s.Id))).ToList())).ToList();
+            m.Subs.Select(s => new AdminSubCategoryDto(s.Id, m.Id, s.Name, s.SortOrder, s.IsActive, subCounts.GetValueOrDefault(s.Id),
+                subRecurring.GetValueOrDefault(s.Id))).ToList(),
+            mainRecurring.GetValueOrDefault(m.Id))).ToList();
     }
 
     // ───────────── 主分類 ─────────────
@@ -208,6 +216,7 @@ public class CategoryService(IAppDb db, AuditService audit, AppTime time)
                 await LockMainsAsync(id, ct);
                 var item = await FindMainTrackedAsync(id, ct);
                 if (await db.Records.AnyAsync(r => r.MainCategoryId == id, ct)) throw InUse("主分類");
+                if (await db.RecurringRules.AnyAsync(r => r.MainCategoryId == id, ct)) throw InUse("主分類"); // [新增] V007 D99
                 if (item.IsActive) await EnsureNotLastActiveAsync(item, ct);
 
                 var subs = await db.SubCategories.Where(s => s.MainCategoryId == id).OrderBy(s => s.SortOrder).ThenBy(s => s.Id).ToListAsync(ct);
@@ -318,6 +327,7 @@ public class CategoryService(IAppDb db, AuditService audit, AppTime time)
             {
                 var item = await FindSubTrackedAsync(id, ct);
                 if (await db.Records.AnyAsync(r => r.SubCategoryId == id, ct)) throw InUse("子分類");
+                if (await db.RecurringRules.AnyAsync(r => r.SubCategoryId == id, ct)) throw InUse("子分類"); // [新增] V007 D99
                 var before = Audit(item);
                 db.SubCategories.Remove(item);
                 audit.Add(actorId, AuditSources.Web, "SUB_CATEGORY_DELETE", SubEntity, id.ToString(), before);
@@ -337,7 +347,7 @@ public class CategoryService(IAppDb db, AuditService audit, AppTime time)
 
     // ───────────── 共用 ─────────────
 
-    private static AppException InUse(string label) => new(ErrorCodes.LookupInUse, 409, $"此{label}已有紀錄使用，只能停用不能刪除");
+    private static AppException InUse(string label) => new(ErrorCodes.LookupInUse, 409, $"此{label}已有紀錄或固定收支使用，只能停用不能刪除"); // [調整] V007 D99
 
     private static AppException MainDuplicate(TxnType type, string name)
         => new(ErrorCodes.DuplicateName, 409, $"「{type.ToLabel()}」已有同名的主分類「{name}」");

@@ -79,6 +79,7 @@ public static class ChatTools
                - 修改轉帳請使用者到網站，或先用 delete_transfer 刪除再重記。
                - 查轉帳用 query_transfers；刪除轉帳用 delete_transfer，一樣要二次確認（先 confirm=false，使用者同意後 confirm=true）。
                - add_transfer 回傳找不到帳戶、帳戶已停用或兩邊相同的錯誤時，必須反問使用者，不可自己改帳戶重試。
+            13. 使用者要設定、修改或查詢固定收支（每月自動記帳）時，請他到網站的設定頁『固定收支』操作；你只能查詢、修改、刪除已經記好的紀錄。
 
             ## 回覆風格
             - 繁體中文（台灣用語），精簡友善，適合在 LINE 上閱讀（避免 Markdown 表格，可用「•」列點）。

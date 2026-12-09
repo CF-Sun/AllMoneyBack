@@ -64,7 +64,7 @@ ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機
 
 LINE Developers 後台：Login callback 設為 `<BaseUrl>/auth/line/callback`，Messaging API webhook 設為 `<BaseUrl>/webhooks/line`。
 
-排程（Cloud Scheduler → POST，OIDC 驗證）：`/internal/jobs/backup`、`/internal/jobs/purge-trash`、`/internal/jobs/push-daily`、`/internal/jobs/push-monthly`。同一工作同一期間只會執行一次（`job_run` 表）。
+排程（Cloud Scheduler → POST，OIDC 驗證）：`/internal/jobs/backup`、`/internal/jobs/purge-trash`、`/internal/jobs/push-daily`、`/internal/jobs/push-monthly`、`/internal/jobs/recurring`（V007，Scheduler 工作 `amb-recurring`，cron `30 0,5 * * *`、Asia/Taipei）。同一工作同一期間只會執行一次（`job_run` 表）。
 v1.1 起：FAILED 或 RUNNING 超過 12 分鐘可由重試接手（`attempts` 加 1）；執行中未超過 12 分鐘回 **409 `JOB_RUNNING`**，讓 Scheduler 依退避重試。備份重試時若 Cloud SQL 還在匯出同一個檔名，會接續輪詢而不重新匯出。
 
 ## 測試
@@ -118,7 +118,14 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
   - 部署後跑 SA 3.5 查詢確認外鍵、檢查條件與索引都在。
   - 餘額只在 `BalanceService` 計算（期初＋收入－支出＋轉入－轉出，算到台北時間今天，未來日期不算）；轉帳另存一表，報表、預算、儀表板統計只讀 `ledger_record`，自然排除轉帳。手續費是連到轉帳的一般支出（`transfer_id`），只能從轉帳改或刪。
   - 回退：先把程式回退到 V005 版映像，在 Cloud SQL 建隨選備份後執行 `dotnet ef database update V005_AccountDeletion`。轉帳、期初餘額與手續費連結會備份到 `zz_v006_*`（只保留最近一次，V007 刪除），手續費紀錄留下變成一般支出。
-  - 原訂 V006 刪舊備份表順延為 V007（一併刪 `zz_v006_*`），本次未做：`zz_v003_txn_category` 要 2026-12-18 之後才能刪。
+  - 原訂 V006 刪舊備份表順延為 V007，V007 再順延為 V008（固定收支 SA D86）。
+- 固定收支自動記帳（V007_Recurring，固定收支 SA 3.3～3.5）：隨啟動時 Migration 執行，新增 `recurring_rule`、`recurring_occurrence`，`ledger_record`、`account_transfer` 加 `recurring_id` 與來源 `recurring`，並以 `CREATE OR REPLACE` 更新 `amb_delete_user`（多刪固定收支）。**不更新既有紀錄與轉帳**（xmin 不變），數秒內完成，不需離峰。
+  - 部署：1) Cloud SQL 隨選備份，跑 SA 3.5「部署前」查詢；2) 部署新版；3) 跑 3.5「部署後」查詢（數字與部署前相同、新表／欄位／限制都在、`audit_log` 有 `RECURRING_INSTALL`）；4) Cloud Scheduler 新增 `amb-recurring`（POST `/internal/jobs/recurring`，OIDC 與重試設定同其他 4 個，見部署教學第 15 節），按「強制執行」確認 200。CI/CD 不需修改。
+  - 沒建 Scheduler 工作時不會每日產生（建立／恢復當天的立即產生仍有效）；建好後強制執行一次會從每筆的下次產生日補到今天。00:30 主跑，05:30 再叫一次（前一次 DONE 回 `already-ran`，FAILED 或卡住超過 12 分鐘才接手）。`job_run.message` 格式 `rules N, generated X, failed Y, skipped Z, errors E`；`errors > 0` 時工作記 FAILED（已產生的期數不會重做）。
+  - 產生只在 `RecurringService`：每筆設定一個交易，鎖序 `app_user` → 設定列，每期先 `INSERT recurring_occurrence … ON CONFLICT DO NOTHING` 佔位再經 `RecordService`／`TransferService` 寫入；帳戶或分類停用時記 `failed`、自動暫停並 LINE 通知。到期日演算法在 `RecurrenceCalc`（29～31 日小月記在月底、2/29 平年記在 2/28）。
+  - 回退：**先在 Cloud Scheduler 暫停 `amb-recurring`**（V006 版沒有這個端點，會一直 404 重試），Cloud SQL 建隨選備份，把程式回退到 V006 版映像（main `0cd907c`），再執行 `dotnet ef database update V006_BalanceTransfer`。設定、每期紀錄與來源連結留在 `zz_v007_*`（再次回復會覆蓋），自動產生的紀錄與轉帳保留、改成 `web_form` 來源；回復後跑 3.5「部署前」查詢，數字要與回復前相同。重新套用 V007 不會自動還原設定；人工還原時 `zz_v007_recurring_occurrence` 一定要一起還原。
+  - 回復期間有人刪除帳號：V006 版 `amb_delete_user` 不會刪 `zz_v007_*`，維運要依 SA 3.4 另外刪該使用者在 `zz_v007_*` 的列（V008 刪表）。
+  - V008_DropBackups（2026-12-18 之後另開）：刪 `zz_v003_*`、`zz_v004_*`、`zz_v006_*`、`zz_v007_*`。
 - Migrator（舊 SQLite 匯入）：全部紀錄掛到主管理員目前的預設帳戶（沒有就建「現金」），報告多 `DefaultAccount`，比對鍵多 `account:{帳戶名稱}`。
 
 ## 與 SA 規格的差異
