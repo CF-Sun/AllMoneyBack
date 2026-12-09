@@ -50,6 +50,9 @@ public record RecurringDto(
 {
     /// <summary>只有 POST、PUT、resume 的回應：當下立即產生的那一期</summary>
     public GeneratedToday? GeneratedToday { get; init; }
+
+    /// <summary>[新增] v1.1（D108）：只有 PUT、pause 的回應；這次先補記了幾期逾期的紀錄，沒有為 0；其他回應為 null</summary>
+    public int? CaughtUpCount { get; init; }
 }
 
 /// <summary>
@@ -80,6 +83,14 @@ public record GenerateResult(int Generated, int Failed, int Skipped, bool Expens
     IReadOnlyList<(DateOnly Due, Guid? RecordId, Guid? TransferId)> Items)
 {
     public static readonly GenerateResult Empty = new(0, 0, 0, false, null, []);
+}
+
+/// <summary>[新增] v1.1 補記模式（D108、SA 11）：排程／使用者請求（PUT、pause）／刪除前</summary>
+public enum CatchUpMode
+{
+    Scheduler,
+    Request,
+    Delete,
 }
 
 /// <summary>到期時帳戶或分類不可用的原因（D95）。Field 給恢復時的 errors 用</summary>
@@ -540,7 +551,7 @@ public class RecurringService(
         }
 
         logger.LogInformation("Recurring created ruleId={RuleId} userId={UserId}", rule.Id, me);
-        var generated = await GenerateTodayAsync(me, rule.Id, rule.NextDueDate, today, ct);
+        var generated = await GenerateTodayAsync(me, rule.Id, rule.NextDueDate, today, false, ct);
         return ((await LoadAsync(me, rule.Id, ct))! with { GeneratedToday = generated }, false);
     }
 
@@ -553,20 +564,27 @@ public class RecurringService(
     // ───────────── 修改（4.3）─────────────
 
     /// <summary>
-    /// 修改：鎖 app_user（KEY SHARE）→ 鎖設定列 → 檢查 version → 驗證 → 依 D96 重算 → UPDATE＋稽核（同一交易）。
-    /// 原本暫停中的維持暫停（要另外按恢復）。下次產生日是今天就立即產生。
+    /// 修改：鎖 app_user（KEY SHARE）→ 鎖設定列 → 檢查 version →（v1.1，D108）有逾期期數先用舊設定補記到昨天 →
+    /// 驗證 → 依 D96 重算 → UPDATE＋稽核（同一交易）。
+    /// 原本暫停中的維持暫停（要另外按恢復）；補記時自動暫停的也維持暫停。下次產生日是今天就立即產生。
     /// </summary>
     public async Task<RecurringDto> UpdateAsync(long me, Guid id, RecurringInput input, uint version, CancellationToken ct = default)
     {
         var today = time.Today;
         DateOnly? next = null;
+        CatchUp caught = CatchUp.None;
         try
         {
-            await RunAsync(async () =>
+            caught = await RunAsync(async () =>
             {
-                await LockUserKeyShareAsync(me, ct);
+                var userStatus = await LockUserKeyShareAsync(me, ct) ?? throw NotFound();
                 var rule = await LockRuleAsync(id, me, ct) ?? throw NotFound();
                 if (rule.Version != version) throw AppException.Concurrency();
+
+                // [調整] v1.1 D108：version 只在補記前檢查一次；補記後重新鎖定取得新的追蹤實體（xmin 已變）
+                var c = await CatchUpOverdueAsync(rule, me, userStatus, today, CatchUpMode.Request, ct);
+                if (c.Ran) rule = await LockRuleAsync(id, me, ct) ?? throw NotFound();
+
                 var v = Validate(input, today, rule);
                 await EnsureRefsAsync(me, v, ct);
 
@@ -588,7 +606,7 @@ public class RecurringService(
                 var after = (await LoadAsync(me, id, ct))!;
                 audit.Add(me, AuditSources.Web, "RECURRING_UPDATE", Entity, id.ToString(), AuditOf(before, me), AuditOf(after, me));
                 await db.SaveChangesAsync(ct);
-                return true;
+                return c;
             }, ct);
         }
         catch (DbUpdateException ex) when (MapFk(ex) is { } mapped)
@@ -596,21 +614,36 @@ public class RecurringService(
             throw mapped;
         }
 
-        var generated = await GenerateTodayAsync(me, id, next, today, ct);
-        return (await LoadAsync(me, id, ct))! with { GeneratedToday = generated };
+        await AfterCatchUpAsync(me, id, caught, ct);
+        var generated = await GenerateTodayAsync(me, id, next, today, caught.Result.ExpenseGenerated, ct);
+        return (await LoadAsync(me, id, ct))! with { GeneratedToday = generated, CaughtUpCount = caught.Result.Generated };
     }
 
     // ───────────── 暫停、恢復（4.4）─────────────
 
+    /// <summary>
+    /// 暫停：（v1.1，D108）有逾期期數先用舊設定補記到昨天，再改成使用者暫停。
+    /// 補記後已結束回 200 ended、補記時自動暫停回 200 paused_by=system（都不丟例外，否則補記會被回滾）。
+    /// </summary>
     public async Task<RecurringDto> PauseAsync(long me, Guid id, CancellationToken ct = default)
     {
-        await RunAsync(async () =>
+        var today = time.Today;
+        var caught = await RunAsync(async () =>
         {
-            await LockUserKeyShareAsync(me, ct);
+            var userStatus = await LockUserKeyShareAsync(me, ct) ?? throw NotFound();
             var rule = await LockRuleAsync(id, me, ct) ?? throw NotFound();
+
+            // [調整] v1.1 D108
+            var c = await CatchUpOverdueAsync(rule, me, userStatus, today, CatchUpMode.Request, ct);
+            if (c.Ran)
+            {
+                rule = await LockRuleAsync(id, me, ct) ?? throw NotFound();
+                if (rule.Status != RecurringStatus.Active) return c; // 補記後已結束或已自動暫停：提交補記，回目前狀態
+            }
+
             if (rule.Status == RecurringStatus.Ended)
                 throw new AppException(ErrorCodes.RecurringEnded, 422, "這筆固定收支已結束，不需要暫停");
-            if (rule.Status == RecurringStatus.Paused) return false;
+            if (rule.Status == RecurringStatus.Paused) return c;
 
             var before = (await LoadAsync(me, id, ct))!;
             rule.Status = RecurringStatus.Paused;
@@ -624,9 +657,12 @@ public class RecurringService(
             var after = (await LoadAsync(me, id, ct))!;
             audit.Add(me, AuditSources.Web, "RECURRING_PAUSE", Entity, id.ToString(), AuditOf(before, me), AuditOf(after, me));
             await db.SaveChangesAsync(ct);
-            return true;
+            return c;
         }, ct);
-        return await GetAsync(me, id, ct);
+
+        await AfterCatchUpAsync(me, id, caught, ct);
+        await CheckBudgetAsync(me, caught.Result.ExpenseGenerated, ct);
+        return (await GetAsync(me, id, ct)) with { CaughtUpCount = caught.Result.Generated };
     }
 
     /// <summary>
@@ -663,19 +699,24 @@ public class RecurringService(
             return true;
         }, ct);
 
-        var generated = await GenerateTodayAsync(me, id, next, today, ct);
+        var generated = await GenerateTodayAsync(me, id, next, today, false, ct);
         return (await GetAsync(me, id, ct)) with { GeneratedToday = generated };
     }
 
     // ───────────── 刪除（2.5、D98）─────────────
 
-    /// <summary>刪除設定：已產生的紀錄與轉帳（含垃圾桶）保留、來源仍是 recurring，只拿掉連結；每期紀錄 CASCADE（Q3）</summary>
+    /// <summary>
+    /// 刪除設定：（v1.1，D108）有逾期期數先用舊設定補記到昨天（遇到帳戶或分類停用就停止，不暫停、不推播）→
+    /// 已產生的紀錄與轉帳（含垃圾桶）保留、來源仍是 recurring，只拿掉連結；每期紀錄 CASCADE（Q3）
+    /// </summary>
     public async Task DeleteAsync(long me, Guid id, CancellationToken ct = default)
     {
-        await RunAsync(async () =>
+        var today = time.Today;
+        var caught = await RunAsync(async () =>
         {
-            await LockUserKeyShareAsync(me, ct);
-            if (await LockRuleAsync(id, me, ct) is null) throw NotFound();
+            var userStatus = await LockUserKeyShareAsync(me, ct) ?? throw NotFound();
+            var rule = await LockRuleAsync(id, me, ct) ?? throw NotFound();
+            var c = await CatchUpOverdueAsync(rule, me, userStatus, today, CatchUpMode.Delete, ct); // [調整] v1.1 D108
             var before = (await LoadAsync(me, id, ct))!;
             db.ClearTracker();
 
@@ -688,33 +729,83 @@ public class RecurringService(
 
             audit.Add(me, AuditSources.Web, "RECURRING_DELETE", Entity, id.ToString(), AuditOf(before, me));
             await db.SaveChangesAsync(ct);
-            return true;
+            return c;
         }, ct);
-        logger.LogInformation("Recurring deleted ruleId={RuleId} userId={UserId}", id, me);
+        await CheckBudgetAsync(me, caught.Result.ExpenseGenerated, ct);
+        logger.LogInformation("Recurring deleted ruleId={RuleId} userId={UserId} caughtUp={CaughtUp}", id, me, caught.Result.Generated);
+    }
+
+    // ───────────── 逾期補記（v1.1，D108、SA 10.2）─────────────
+
+    /// <summary>補記結果：Ran＝有進入補記迴圈（設定列已被改寫，呼叫端要重新鎖定）；Notify＝提交後要推的 LINE（自動暫停時）</summary>
+    private sealed record CatchUp(bool Ran, GenerateResult Result, (string Name, int Amount, string Reason)? Notify)
+    {
+        public static readonly CatchUp None = new(false, GenerateResult.Empty, null);
+    }
+
+    /// <summary>
+    /// 呼叫前：已在交易內、已鎖 app_user 與設定列。啟用中且下次產生日早於今天時，用舊設定補記到昨天（今天這期不算逾期，D93）。
+    /// 與排程共用同一段迴圈（GenerateLockedAsync）。
+    /// </summary>
+    private async Task<CatchUp> CatchUpOverdueAsync(RecurringRule rule, long me, UserStatus userStatus, DateOnly today, CatchUpMode mode, CancellationToken ct)
+    {
+        if (rule.Status != RecurringStatus.Active || rule.NextDueDate is not { } due || due >= today) return CatchUp.None;
+        db.ClearTracker();
+        var (result, notify) = await GenerateLockedAsync(rule, me, userStatus, today.AddDays(-1), mode, AuditSources.Web, ct);
+        if (result.Generated + result.Failed + result.Skipped > 0)
+            logger.LogInformation("Recurring caught up before {Mode} ruleId={RuleId} userId={UserId} generated={Generated} failed={Failed}",
+                mode, rule.Id, me, result.Generated, result.Failed);
+        return new CatchUp(true, result, notify);
+    }
+
+    /// <summary>補記時自動暫停：提交後推 LINE 一次（與排程相同，D95）</summary>
+    private async Task AfterCatchUpAsync(long me, Guid id, CatchUp c, CancellationToken ct)
+    {
+        if (c.Notify is { } n) await NotifyFailureAsync(me, id, n.Name, n.Amount, n.Reason, ct);
+    }
+
+    /// <summary>有支出才檢查一次預算（G5）。失敗只記 Warning：紀錄已提交</summary>
+    private async Task CheckBudgetAsync(long me, bool expense, CancellationToken ct)
+    {
+        if (!expense) return;
+        try
+        {
+            await budget.CheckAsync(me, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Recurring budget check failed userId={UserId}", me);
+        }
     }
 
     // ───────────── 產生（2.3、D88、D92、D95、D97）─────────────
 
     /// <summary>
     /// 建立、修改、恢復提交後：下次產生日是今天就立即產生（D93）。失敗只記 Warning，設定已存在，由排程補上；
-    /// 有產生支出時檢查一次預算（G5）。回傳今天那一期，沒有回 null。
+    /// 補記（priorExpense）或立即產生有支出時檢查一次預算（G5、D108）。回傳今天那一期，沒有回 null。
     /// </summary>
-    private async Task<GeneratedToday?> GenerateTodayAsync(long me, Guid id, DateOnly? next, DateOnly today, CancellationToken ct)
+    private async Task<GeneratedToday?> GenerateTodayAsync(long me, Guid id, DateOnly? next, DateOnly today, bool priorExpense, CancellationToken ct)
     {
-        if (next != today) return null;
-        try
+        GeneratedToday? generated = null;
+        var expense = priorExpense;
+        if (next == today)
         {
-            var r = await GenerateRuleAsync(id, today, ct);
-            if (r.ExpenseGenerated) await budget.CheckAsync(me, ct);
-            var item = r.Items.FirstOrDefault(x => x.Due == today);
-            return item.Due == today ? new GeneratedToday(DateRange.Fmt(today), item.RecordId, item.TransferId) : null;
+            try
+            {
+                var r = await GenerateRuleAsync(id, today, ct);
+                expense |= r.ExpenseGenerated;
+                var item = r.Items.FirstOrDefault(x => x.Due == today);
+                if (item.Due == today) generated = new GeneratedToday(DateRange.Fmt(today), item.RecordId, item.TransferId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                db.ClearTracker();
+                logger.LogWarning(ex, "Recurring immediate generation failed ruleId={RuleId}", id);
+            }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            db.ClearTracker();
-            logger.LogWarning(ex, "Recurring immediate generation failed ruleId={RuleId}", id);
-            return null;
-        }
+
+        await CheckBudgetAsync(me, expense, ct);
+        return generated;
     }
 
     /// <summary>
@@ -737,121 +828,148 @@ public class RecurringService(
 
             var rule = await LockRuleAsync(ruleId, null, ct);
             db.ClearTracker(); // 設定列一律用 ExecuteUpdateAsync 更新，不靠追蹤中的實體（8.2）
-            if (rule is null || rule.Status != RecurringStatus.Active || rule.NextDueDate is not { } due || due > today)
-                return GenerateResult.Empty; // 已被刪除、暫停，或別人剛處理完
-
-            var schedule = RecurringSchedule.Of(rule);
-            var items = new List<(DateOnly, Guid?, Guid?)>();
-            int generated = 0, skipped = 0, periods = 0;
-            var expense = false;
-            var count = rule.GeneratedCount;
-            DateOnly? last = rule.LastDueDate;
-            var d = due;
-            DateOnly? nextDue;
-            string status;
-
-            while (true)
-            {
-                if (++periods > MaxPeriodsPerCall)
-                {
-                    logger.LogError("Recurring rule exceeded period limit ruleId={RuleId} limit={Limit}", ruleId, MaxPeriodsPerCall);
-                    throw new InvalidOperationException($"固定收支 {ruleId} 一次超過 {MaxPeriodsPerCall} 期，資料異常");
-                }
-
-                if (userStatus != UserStatus.Active)
-                {
-                    // D97、Q1：停用的使用者，這一期記略過，不寫紀錄、不推播
-                    await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Skipped, null, null, "使用者已停用", ct);
-                    skipped++;
-                }
-                else if (await CheckRefsAsync(rule, ct) is { } problem)
-                {
-                    // D95：這一期記失敗 → 設定自動暫停（附原因）→ 稽核 → 提交後推 LINE 一次
-                    await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Failed, null, null, problem.Reason, ct);
-                    var before = (await LoadAsync(uid, ruleId, ct))!;
-                    var now = time.UtcNow;
-                    var reason = problem.Reason;
-                    var failedDate = d;
-                    var gc = count;
-                    await db.RecurringRules.Where(r => r.Id == ruleId).ExecuteUpdateAsync(s => s
-                        .SetProperty(r => r.Status, RecurringStatus.Paused)
-                        .SetProperty(r => r.PausedBy, RecurringPausedBy.System)
-                        .SetProperty(r => r.PauseReason, reason)
-                        .SetProperty(r => r.PausedAt, now)
-                        .SetProperty(r => r.NextDueDate, (DateOnly?)null)
-                        .SetProperty(r => r.LastDueDate, failedDate)
-                        .SetProperty(r => r.GeneratedCount, gc)
-                        .SetProperty(r => r.UpdatedAt, now), ct);
-                    var after = (await LoadAsync(uid, ruleId, ct))!;
-                    audit.Add(uid, AuditSources.Job, "RECURRING_AUTO_PAUSE", Entity, ruleId.ToString(), AuditOf(before, uid), AuditOf(after, uid));
-                    await db.SaveChangesAsync(ct);
-                    notify = (before.Name, rule.Amount, reason);
-                    logger.LogInformation("Recurring auto paused ruleId={RuleId} userId={UserId} due={Due}", ruleId, uid, DateRange.Fmt(d));
-                    return new GenerateResult(generated, 1, skipped, expense, reason, items);
-                }
-                else
-                {
-                    var newId = Guid.NewGuid();
-                    var inserted = rule.IsTransfer
-                        ? await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Generated, null, newId, null, ct)
-                        : await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Generated, newId, null, null, ct);
-                    if (inserted == 1)
-                    {
-                        if (rule.IsTransfer)
-                        {
-                            await transfers.CreateAsync(uid, new TransferInput
-                            {
-                                Id = newId, RecurringId = ruleId, Date = d, Amount = rule.Amount, FromAccountId = rule.AccountId,
-                                ToAccountId = rule.ToAccountId!.Value, Fee = 0, Note = rule.Note,
-                            }, RecordSources.Recurring, ct);
-                            items.Add((d, null, newId));
-                        }
-                        else
-                        {
-                            await records.CreateAsync(uid, new RecordCreate
-                            {
-                                Id = newId, RecurringId = ruleId, Date = d, Amount = rule.Amount, Type = rule.TxnType!.Value,
-                                MainCategoryId = rule.MainCategoryId, SubCategoryId = rule.SubCategoryId, AccountId = rule.AccountId, Note = rule.Note,
-                            }, RecordSources.Recurring, ct);
-                            items.Add((d, newId, null));
-                            expense |= rule.TxnType == TxnType.Expense;
-                        }
-
-                        generated++;
-                        count++;
-                    }
-                }
-
-                last = d;
-                d = RecurrenceCalc.NextAfter(schedule, d);
-                if (RecurrenceCalc.IsBeyondEnd(rule, d, count))
-                {
-                    status = RecurringStatus.Ended;
-                    nextDue = null;
-                    break;
-                }
-
-                if (d > today)
-                {
-                    status = RecurringStatus.Active;
-                    nextDue = d;
-                    break;
-                }
-            }
-
-            var updatedAt = time.UtcNow;
-            var finalCount = count;
-            await db.RecurringRules.Where(r => r.Id == ruleId).ExecuteUpdateAsync(s => s
-                .SetProperty(r => r.NextDueDate, nextDue)
-                .SetProperty(r => r.LastDueDate, last)
-                .SetProperty(r => r.GeneratedCount, finalCount)
-                .SetProperty(r => r.Status, status)
-                .SetProperty(r => r.UpdatedAt, updatedAt), ct);
-            return new GenerateResult(generated, 0, skipped, expense, null, items);
+            if (rule is null) return GenerateResult.Empty; // 已被刪除
+            var (res, nt) = await GenerateLockedAsync(rule, uid, userStatus.Value, today, CatchUpMode.Scheduler, AuditSources.Job, ct);
+            notify = nt;
+            return res;
         }, ct);
 
         if (notify is { } n) await NotifyFailureAsync(uid, ruleId, n.Name, n.Amount, n.Reason, ct);
         return result;
+    }
+
+    /// <summary>
+    /// 交易內的產生迴圈（2.3、SA 11 BUG-R01）。呼叫前：已在交易內、已鎖 app_user（KEY SHARE）與設定列（FOR UPDATE）、追蹤已清空。
+    /// 從下次產生日逐期處理到 upTo（排程＝今天；PUT／pause／DELETE 的補記＝昨天）。
+    /// 每一期「先佔位再寫入」；失敗（帳戶或分類停用）時這一期記 failed、設定自動暫停、稽核（auditSource），回傳要在提交後推播的內容；
+    /// Delete 模式遇到停用就停止，不寫 failed、不更新設定。
+    /// </summary>
+    private async Task<(GenerateResult Result, (string Name, int Amount, string Reason)? Notify)> GenerateLockedAsync(
+        RecurringRule rule, long uid, UserStatus userStatus, DateOnly upTo, CatchUpMode mode, string auditSource, CancellationToken ct)
+    {
+        var ruleId = rule.Id;
+        (string Name, int Amount, string Reason)? notify = null;
+        if (rule.Status != RecurringStatus.Active || rule.NextDueDate is not { } due || due > upTo)
+            return (GenerateResult.Empty, null); // 已暫停、已結束，或別人剛處理完
+
+        var schedule = RecurringSchedule.Of(rule);
+        var items = new List<(DateOnly, Guid?, Guid?)>();
+        int generated = 0, skipped = 0, periods = 0;
+        var expense = false;
+        var count = rule.GeneratedCount;
+        DateOnly? last = rule.LastDueDate;
+        var d = due;
+        DateOnly? nextDue = null;
+        var status = RecurringStatus.Active;
+        var stopped = false;
+
+        while (true)
+        {
+            if (++periods > MaxPeriodsPerCall)
+            {
+                logger.LogError("Recurring rule exceeded period limit ruleId={RuleId} limit={Limit}", ruleId, MaxPeriodsPerCall);
+                throw new InvalidOperationException($"固定收支 {ruleId} 一次超過 {MaxPeriodsPerCall} 期，資料異常");
+            }
+
+            if (userStatus != UserStatus.Active)
+            {
+                // D97、Q1：停用的使用者，這一期記略過，不寫紀錄、不推播
+                await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Skipped, null, null, "使用者已停用", ct);
+                skipped++;
+            }
+            else if (await CheckRefsAsync(rule, ct) is { } problem)
+            {
+                // [調整] v1.1 D108：刪除前補記遇到停用就停止，不寫 failed、不暫停、不推播（設定馬上就刪了）
+                if (mode == CatchUpMode.Delete)
+                {
+                    stopped = true;
+                    break;
+                }
+
+                // D95：這一期記失敗 → 設定自動暫停（附原因）→ 稽核 → 提交後推 LINE 一次
+                await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Failed, null, null, problem.Reason, ct);
+                var before = (await LoadAsync(uid, ruleId, ct))!;
+                var now = time.UtcNow;
+                var reason = problem.Reason;
+                var failedDate = d;
+                var gc = count;
+                await db.RecurringRules.Where(r => r.Id == ruleId).ExecuteUpdateAsync(s => s
+                    .SetProperty(r => r.Status, RecurringStatus.Paused)
+                    .SetProperty(r => r.PausedBy, RecurringPausedBy.System)
+                    .SetProperty(r => r.PauseReason, reason)
+                    .SetProperty(r => r.PausedAt, now)
+                    .SetProperty(r => r.NextDueDate, (DateOnly?)null)
+                    .SetProperty(r => r.LastDueDate, failedDate)
+                    .SetProperty(r => r.GeneratedCount, gc)
+                    .SetProperty(r => r.UpdatedAt, now), ct);
+                var after = (await LoadAsync(uid, ruleId, ct))!;
+                audit.Add(uid, auditSource, "RECURRING_AUTO_PAUSE", Entity, ruleId.ToString(), AuditOf(before, uid), AuditOf(after, uid));
+                await db.SaveChangesAsync(ct);
+                notify = (before.Name, rule.Amount, reason);
+                logger.LogInformation("Recurring auto paused ruleId={RuleId} userId={UserId} due={Due}", ruleId, uid, DateRange.Fmt(d));
+                return (new GenerateResult(generated, 1, skipped, expense, reason, items), notify);
+            }
+            else
+            {
+                var newId = Guid.NewGuid();
+                var inserted = rule.IsTransfer
+                    ? await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Generated, null, newId, null, ct)
+                    : await InsertOccurrenceAsync(ruleId, d, OccurrenceOutcome.Generated, newId, null, null, ct);
+                if (inserted == 1)
+                {
+                    if (rule.IsTransfer)
+                    {
+                        await transfers.CreateAsync(uid, new TransferInput
+                        {
+                            Id = newId, RecurringId = ruleId, Date = d, Amount = rule.Amount, FromAccountId = rule.AccountId,
+                            ToAccountId = rule.ToAccountId!.Value, Fee = 0, Note = rule.Note,
+                        }, RecordSources.Recurring, ct);
+                        items.Add((d, null, newId));
+                    }
+                    else
+                    {
+                        await records.CreateAsync(uid, new RecordCreate
+                        {
+                            Id = newId, RecurringId = ruleId, Date = d, Amount = rule.Amount, Type = rule.TxnType!.Value,
+                            MainCategoryId = rule.MainCategoryId, SubCategoryId = rule.SubCategoryId, AccountId = rule.AccountId, Note = rule.Note,
+                        }, RecordSources.Recurring, ct);
+                        items.Add((d, newId, null));
+                        expense |= rule.TxnType == TxnType.Expense;
+                    }
+
+                    generated++;
+                    count++;
+                }
+            }
+
+            last = d;
+            d = RecurrenceCalc.NextAfter(schedule, d);
+            if (RecurrenceCalc.IsBeyondEnd(rule, d, count))
+            {
+                status = RecurringStatus.Ended;
+                nextDue = null;
+                break;
+            }
+
+            if (d > upTo)
+            {
+                status = RecurringStatus.Active;
+                nextDue = d;
+                break;
+            }
+        }
+
+        if (stopped) return (new GenerateResult(generated, 0, skipped, expense, null, items), null);
+
+        var updatedAt = time.UtcNow;
+        var finalCount = count;
+        await db.RecurringRules.Where(r => r.Id == ruleId).ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.NextDueDate, nextDue)
+            .SetProperty(r => r.LastDueDate, last)
+            .SetProperty(r => r.GeneratedCount, finalCount)
+            .SetProperty(r => r.Status, status)
+            .SetProperty(r => r.UpdatedAt, updatedAt), ct);
+        return (new GenerateResult(generated, 0, skipped, expense, null, items), null);
     }
 
     /// <summary>佔位一期（參數化，ON CONFLICT DO NOTHING）；回傳 1＝這一期由本交易處理、0＝已處理過</summary>

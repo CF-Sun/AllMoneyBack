@@ -95,6 +95,13 @@
   // ===== 表單（C1～C8、M4、M8）=====
   const inputCls = "w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none disabled:text-gray-400";
 
+  // [新增] v1.1（D108、5.8）：PUT、pause 前先補記逾期期數的提示。prev＝送出前的設定（判斷是不是這次補記才自動暫停）
+  function catchUpText(base, dto, prev) {
+    if (dto.status === "paused" && dto.pausedBy === "system" && !(prev && prev.status === "paused" && prev.pausedBy === "system"))
+      return `補記時發現${dto.pauseReason}，這筆已自動暫停，請修正後按恢復`;
+    return dto.caughtUpCount > 0 ? `${base}，另補記了 ${dto.caughtUpCount} 筆之前漏記的紀錄` : base;
+  }
+
   function savedText(dto) {
     if (dto.generatedToday) return `已儲存，並已記一筆今天的${dto.name} ${money(dto.amount)}`;
     if (dto.nextDueDate) return `已儲存，下次產生日 ${md(dto.nextDueDate)}`;
@@ -390,9 +397,10 @@
         let dto = rec
           ? await api("PUT", `/api/recurrings/${rec.id}`, { ...body, version: rec.version })
           : await api("POST", "/api/recurrings", body, { "Idempotency-Key": idemKey });
+        const caught = rec ? catchUpText("", dto, rec) : "";
         if (resume) dto = await api("POST", `/api/recurrings/${rec.id}/resume`);
         close();
-        toast(savedText(dto));
+        toast(caught && !caught.startsWith("，") ? caught : savedText(dto) + caught);
         await load();
       } catch (err) {
         form.querySelectorAll("button").forEach((b) => (b.disabled = false));
@@ -423,10 +431,11 @@
     try {
       if (e.target.closest(".toggle-btn")) {
         const dto = await api("POST", `/api/recurrings/${r.id}/${r.status === "paused" ? "resume" : "pause"}`);
-        toast(r.status === "paused" ? savedText(dto).replace("已儲存", "已恢復") : "已暫停，到期時不會自動記帳");
+        if (r.status === "paused") toast(savedText(dto).replace("已儲存", "已恢復"));
+        else toast(catchUpText(dto.status === "ended" ? "這筆固定收支已結束" : "已暫停，到期時不會自動記帳", dto, r));
       } else if (e.target.closest(".del-btn")) {
-        // M6：刪除後不會再自動記帳，已記好的紀錄會保留
-        if (!window.confirm(`刪除「${r.name}」？\n刪除後不會再自動記帳，已記好的 ${r.generatedCount} 筆紀錄會保留。`)) return;
+        // M6、D110（v1.1）：不顯示筆數
+        if (!window.confirm(`刪除「${r.name}」？\n刪除後不會再自動記帳，已經記好的紀錄會保留`)) return;
         await api("DELETE", `/api/recurrings/${r.id}`);
         toast("已刪除");
       } else return;

@@ -54,14 +54,14 @@ public class QaRecurringTests : QaBase
         => S.Db.Records.AsNoTracking().Where(r => r.Source == RecordSources.Recurring && (ruleId == null || r.RecurringId == ruleId))
             .OrderBy(r => r.RecordDate).ToListAsync();
 
-    // ============ QA-B01：修改設定會吞掉漏跑的期數（待 SA 釐清，疑似違反成功標準 1「不漏」） ============
+    // ============ QA-B01：修改設定會吞掉漏跑的期數（SA v1.1 D108 已修：修改前先用舊設定補記到昨天） ============
 
     /// <summary>
     /// 重現：每月 5 日；排程漏跑（next_due_date 停在 1/5，今天已是 2/7）；使用者這時只改備註。
     /// SA D96 的公式讓 PUT 把下次產生日重算成 3/5，1/5、2/5 兩期既不產生、也沒有 occurrence，永久遺失。
     /// 預期（PM US-50-3、成功標準 1）：漏跑的期數仍要補記。
     /// </summary>
-    [Test, Category("KnownDefect"), Explicit("BUG-R01 待 SA 釐清：修改設定吞掉漏跑期數")]
+    [Test]
     public async Task Update_WhileDuesOverdue_ShouldNotDropMissedPeriods()
     {
         S.SetToday(Today);
@@ -74,18 +74,19 @@ public class QaRecurringTests : QaBase
             Is.EqualTo(new[] { new DateOnly(2027, 1, 5), new DateOnly(2027, 2, 5) }), "漏跑期間使用者改設定，漏掉的期數不該消失");
     }
 
-    // ============ QA-B02：刪除設定後，開著的紀錄編輯表單會 409（xmin 被 recurring_id 清除動作改掉） ============
+    // ============ QA-B02：刪除設定後，開著的紀錄編輯表單會 409（SA v1.1 D109：已知取捨，記錄現行行為） ============
 
-    [Test, Category("KnownDefect"), Explicit("BUG-R02 刪除設定會讓自動紀錄的 xmin 改變，開著的編輯表單誤報 409")]
-    public async Task DeleteRule_ShouldNotInvalidateOpenRecordEditForm()
+    [Test]
+    public async Task DeleteRule_OpenRecordEditForm_Gets409_KnownTradeoff_D109()
     {
         var dto = await CreateAsync(Expense(15));
         var rec = (await AutoRecordsAsync(dto.Id)).Single();
         var openForm = await S.Records.GetOwnAsync(User.Id, rec.Id); // 使用者已開啟編輯表單，持有 version
         await S.Recurrings.DeleteAsync(User.Id, dto.Id);
 
-        Assert.DoesNotThrowAsync(() => S.Records.UpdateAsync(User.Id, rec.Id,
-            new RecordPatch { Amount = 16_000, Version = uint.Parse(openForm!.Version) }, RecordSources.WebForm));
+        Assert.That(() => S.Records.UpdateAsync(User.Id, rec.Id,
+                new RecordPatch { Amount = 16_000, Version = uint.Parse(openForm!.Version) }, RecordSources.WebForm),
+            Throws.TypeOf<AppException>().With.Property("Code").EqualTo(ErrorCodes.ConcurrencyConflict), "D109：重新整理後再改即可");
     }
 
     // ============ 邊界值（T-02，US-49） ============
