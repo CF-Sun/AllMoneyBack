@@ -19,7 +19,7 @@
       <span class="hidden shrink-0 text-xs text-gray-400 sm:inline">${x.recordCount} 筆</span>
       <button type="button" class="active-btn h-8 shrink-0 rounded-full px-2.5 text-xs font-semibold ${x.isActive ? "bg-green-50 text-green-700" : "bg-gray-200 text-gray-500"}">${x.isActive ? "啟用中" : "已停用"}</button>
       ${
-        x.recordCount === 0
+        x.recordCount === 0 && (x.recurringCount || 0) === 0 // [調整] V007：被固定收支用到也不能刪
           ? `<button type="button" class="del-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500" aria-label="刪除">${AMBIcon("trash", "h-[18px] w-[18px]")}</button>`
           : '<span class="w-10 shrink-0"></span>'
       }`;
@@ -134,6 +134,8 @@
     const { item, list, main } = find(kind, id);
     if (!item) return;
     if (e.target.closest(".active-btn")) {
+      // [新增] V007：停用被固定收支用到的分類前提醒（SA 4.8）
+      if (item.isActive && (item.recurringCount || 0) > 0 && !window.confirm(`確定停用「${item.name}」？\n有 ${item.recurringCount} 筆固定收支使用此分類，停用後這些固定收支到期時會自動暫停並通知使用者。`)) return;
       void run(() => api("PATCH", `/api/admin/${path(kind)}/${id}/active`, { isActive: !item.isActive }), item.isActive ? "已停用" : "已啟用");
     } else if (e.target.closest(".del-btn")) {
       // 刪除主分類會連同底下子分類一起刪（D20）

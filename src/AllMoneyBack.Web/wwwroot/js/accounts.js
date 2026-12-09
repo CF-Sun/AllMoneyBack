@@ -21,7 +21,7 @@
       : `${a.isActive ? '<button type="button" class="default-btn h-8 shrink-0 rounded-full px-2.5 text-xs font-semibold text-green-700 hover:bg-green-50">設為預設</button>' : ""}
          <button type="button" class="active-btn h-8 shrink-0 rounded-full px-2.5 text-xs font-semibold text-gray-600 hover:bg-gray-100">${a.isActive ? "停用" : "啟用"}</button>
          ${
-           a.recordCount === 0 && (a.transferCount || 0) === 0
+           a.recordCount === 0 && (a.transferCount || 0) === 0 && (a.recurringCount || 0) === 0 // [調整] V007：被固定收支用到也不能刪
              ? `<button type="button" class="del-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-red-50 hover:text-red-500" aria-label="刪除「${esc(a.name)}」">${AMBIcon("trash", "h-[18px] w-[18px]")}</button>`
              : ""
          }`;
@@ -90,6 +90,8 @@
     if (e.target.closest(".default-btn")) {
       void run(() => api("PUT", `/api/accounts/${id}/default`), `已把「${a.name}」設為預設`);
     } else if (e.target.closest(".active-btn")) {
+      // [新增] V007：停用被固定收支用到的帳戶前提醒（SA 4.8）
+      if (a.isActive && (a.recurringCount || 0) > 0 && !window.confirm(`確定停用帳戶「${a.name}」？\n有 ${a.recurringCount} 筆固定收支使用此帳戶，停用後到期時會自動暫停並通知你。`)) return;
       void run(() => api("PATCH", `/api/accounts/${id}/active`, { isActive: !a.isActive }), a.isActive ? "已停用" : "已啟用");
     } else if (e.target.closest(".del-btn")) {
       if (!window.confirm(`確定刪除帳戶「${a.name}」？`)) return;

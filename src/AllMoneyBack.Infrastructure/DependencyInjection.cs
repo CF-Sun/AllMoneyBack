@@ -42,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<RecordService>();
         services.AddScoped<AccountService>();
         services.AddScoped<TransferService>(); // [新增] V006
+        services.AddScoped<RecurringService>(); // [新增] V007 固定收支
         services.AddScoped<BalanceService>();
         services.AddScoped<ReportService>();
         services.AddScoped<SettingService>();

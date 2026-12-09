@@ -67,6 +67,7 @@ public sealed class Services : IAsyncDisposable
     public BudgetService Budget { get; }
     public TransferService Transfers { get; }
     public BalanceService Balances { get; }
+    public RecurringService Recurrings { get; } // [新增] V007
 
     public Services(TestDatabase tdb, DateTimeOffset? now = null)
     {
@@ -85,7 +86,11 @@ public sealed class Services : IAsyncDisposable
         Budget = new BudgetService(Db, Line, Time, NullLogger<BudgetService>.Instance);
         Transfers = new TransferService(Db, Audit, Time);
         Balances = new BalanceService(Db, Audit, Time);
+        Recurrings = new RecurringService(Db, Records, Transfers, Budget, Line, Audit, Time, NullLogger<RecurringService>.Instance);
     }
+
+    /// <summary>[新增] V007：把假時鐘設成台北某一天的中午</summary>
+    public void SetToday(DateOnly d) => Clock.UtcNow = new DateTimeOffset(d.Year, d.Month, d.Day, 4, 0, 0, TimeSpan.Zero);
 
     public ChatService Chat(IClaudeClient claude) => new(claude, new ChatHistory(Db), Categories, Records, Budget, Accounts, Transfers, Time,
         new ChatOptions(), NullLogger<ChatService>.Instance);

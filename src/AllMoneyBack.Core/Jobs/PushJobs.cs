@@ -49,7 +49,9 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
             var sign = r.TxnType == TxnType.Income ? "+" : "-";
             // T8：• -$120 午餐（餐飲／早餐）；沒有子分類時（餐飲）
             var cat = r.SubCategory is null ? r.MainCategory?.Name : $"{r.MainCategory?.Name}／{r.SubCategory.Name}";
-            sb.Append($"\n• {sign}{FlexBuilder.Money(r.Amount)} {r.Note ?? "無備註"}（{cat}）");
+            // [調整] V007：固定收支自動紀錄行首加 [固定]（D94）
+            var tag = r.Source == RecordSources.Recurring ? "[固定] " : "";
+            sb.Append($"\n• {tag}{sign}{FlexBuilder.Money(r.Amount)} {r.Note ?? "無備註"}（{cat}）");
         }
 
         if (rows.Count > 10) sb.Append($"\n…等共 {rows.Count} 筆");
@@ -89,4 +91,12 @@ public class PushJobs(IAppDb db, ILineMessaging line, ReportService reports, App
             sb.Append("\n主分類支出：").Append(string.Join(" / ", r.ByMainCategory.Take(5).Select(m => $"{m.Name} {FlexBuilder.Money(m.Amount)}")));
         return sb.ToString();
     }
+}
+
+/// <summary>[新增] V007 固定收支的 LINE 文字（SA 固定收支 4.10）</summary>
+public static class RecurringText
+{
+    /// <summary>⚠️ 固定收支「房租 $15,000」因帳戶「郵局」已停用沒有記帳，已暫停，請到設定修正</summary>
+    public static string Failed(string name, int amount, string reason)
+        => $"⚠️ 固定收支「{name} {FlexBuilder.Money(amount)}」因{reason}沒有記帳，已暫停，請到設定修正";
 }

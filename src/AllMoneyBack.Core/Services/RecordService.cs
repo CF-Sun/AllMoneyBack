@@ -30,6 +30,9 @@ public record RecordDto(
 
     /// <summary>[新增] V006：這筆是哪筆轉帳的手續費；只有自己的紀錄才有值（D72）</summary>
     public Guid? TransferId { get; init; }
+
+    /// <summary>[新增] V007：產生這筆的固定收支；只有自己的紀錄且設定還在時才有值（D100、Q3）</summary>
+    public RecurringRef? Recurring { get; init; }
 }
 
 public record DailyTotal(string Date, long Expense, long Income); // [調整] 彙總用 long（BUG-07）
@@ -85,6 +88,12 @@ public record RecordCreate
 
     /// <summary>[新增] 冪等鍵（POST Idempotency-Key，SA 15.5）；null 表示不檢查</summary>
     public Guid? ClientRequestId { get; init; }
+
+    /// <summary>[新增] V007：預先產生的紀錄 id（固定收支「先佔位再寫入」，SA 固定收支 8.2）；null＝由這裡產生</summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>[新增] V007：產生這筆的固定收支。只給 RecurringService 用，來源必須是 recurring（D89）</summary>
+    public Guid? RecurringId { get; init; }
 }
 
 /// <summary>修改紀錄（部分欄位）。Set* 表示該欄位有提供</summary>
@@ -115,7 +124,10 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     public const int MaxNoteLength = 200;
     public const int TrashDays = 30;
 
-    public static RecordDto ToDto(LedgerRecord r, long me) => new(
+    public static RecordDto ToDto(LedgerRecord r, long me) => ToDto(r, me, null);
+
+    /// <summary>[新增] V007：names＝本人固定收支 id → 名稱（RecurringService.NamesAsync）；別人的紀錄一律不帶連結（D100）</summary>
+    public static RecordDto ToDto(LedgerRecord r, long me, IReadOnlyDictionary<Guid, string>? recurringNames) => new(
         r.Id,
         DateRange.Fmt(r.RecordDate),
         r.Amount,
@@ -135,7 +147,18 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         r.DeletedAt)
     {
         TransferId = r.OwnerUserId == me ? r.TransferId : null,
+        Recurring = r.OwnerUserId == me && r.RecurringId is { } rid && recurringNames is not null && recurringNames.TryGetValue(rid, out var name)
+            ? new RecurringRef(rid, name)
+            : null,
     };
+
+    /// <summary>[新增] V007：批次帶出本人紀錄的固定收支名稱（一次查詢）</summary>
+    private async Task<List<RecordDto>> ToDtosAsync(IReadOnlyList<LedgerRecord> rows, long me, CancellationToken ct)
+    {
+        var ids = rows.Where(r => r.OwnerUserId == me && r.RecurringId != null).Select(r => r.RecurringId!.Value).Distinct().ToList();
+        var names = await RecurringService.NamesAsync(db, me, ids, ct);
+        return rows.Select(r => ToDto(r, me, names)).ToList();
+    }
 
     private IQueryable<LedgerRecord> WithRefs() =>
         db.Records.AsNoTracking().Include(r => r.MainCategory).Include(r => r.SubCategory).Include(r => r.Account).Include(r => r.Owner);
@@ -148,7 +171,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         if (f.Limit is { } limit and > 0) q = q.Take(limit);
 
         var rows = await q.ToListAsync(ct);
-        var items = rows.Select(r => ToDto(r, me)).ToList();
+        var items = await ToDtosAsync(rows, me, ct); // [調整] V007 帶固定收支名稱
         var daily = rows.GroupBy(r => r.RecordDate)
             .OrderByDescending(g => g.Key)
             .Select(g => new DailyTotal(DateRange.Fmt(g.Key),
@@ -206,7 +229,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     public async Task<RecordDto?> GetOwnAsync(long me, Guid id, CancellationToken ct = default)
     {
         var r = await WithRefs().FirstOrDefaultAsync(x => x.Id == id && x.OwnerUserId == me && x.DeletedAt == null, ct);
-        return r is null ? null : ToDto(r, me);
+        return r is null ? null : (await ToDtosAsync([r], me, ct))[0];
     }
 
     public async Task<RecordDto> CreateAsync(long me, RecordCreate input, string source, CancellationToken ct = default)
@@ -224,6 +247,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         ValidateAmount(input.Amount);
         var note = NormalizeNote(input.Note);
         if (!RecordSources.All.Contains(source)) throw AppException.Validation("來源不正確");
+        EnsureRecurringLink(source, input.RecurringId);
 
         var mainId = input.MainCategoryId ?? await DefaultMainCategoryIdAsync(input.Type, ct);
         await EnsureCategoriesAsync(input.Type, mainId, input.SubCategoryId, null, null, ct);
@@ -234,7 +258,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         var now = time.UtcNow;
         var rec = new LedgerRecord
         {
-            Id = Guid.NewGuid(),
+            Id = input.Id ?? Guid.NewGuid(), // [調整] V007 固定收支預先佔位的 id
             OwnerUserId = me,
             RecordDate = input.Date ?? time.Today,
             Amount = input.Amount,
@@ -245,6 +269,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             Note = note,
             Source = source,
             ClientRequestId = input.ClientRequestId,
+            RecurringId = input.RecurringId, // [新增] V007
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -277,7 +302,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     private async Task<RecordDto?> FindByClientRequestAsync(long me, Guid key, CancellationToken ct)
     {
         var r = await WithRefs().FirstOrDefaultAsync(x => x.OwnerUserId == me && x.ClientRequestId == key, ct);
-        return r is null ? null : ToDto(r, me);
+        return r is null ? null : (await ToDtosAsync([r], me, ct))[0];
     }
 
     /// <summary>
@@ -402,7 +427,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         // [調整] V006：手續費紀錄包在轉帳裡，不單獨列出（D69）
         var rows = await WithRefs().Where(r => r.OwnerUserId == me && r.DeletedAt != null && r.TransferId == null)
             .OrderByDescending(r => r.DeletedAt).ToListAsync(ct);
-        return rows.Select(r => ToDto(r, me) with { DeletedDate = DateRange.Fmt(DateOnly.FromDateTime(time.ToLocal(r.DeletedAt!.Value).DateTime)) })
+        return (await ToDtosAsync(rows, me, ct))
+            .Select(d => d with { DeletedDate = DateRange.Fmt(DateOnly.FromDateTime(time.ToLocal(d.DeletedAt!.Value).DateTime)) })
             .ToList();
     }
 
@@ -479,7 +505,8 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     /// 主分類必須存在、形式相符，且啟用中或等於原值；
     /// 子分類必須屬於該主分類（否則 SUBCATEGORY_MISMATCH），且等於原值，或本身與主分類都啟用。
     /// </summary>
-    private async Task EnsureCategoriesAsync(TxnType type, int mainId, int? subId, int? origMainId, int? origSubId, CancellationToken ct)
+    /// <remarks>[調整] V007 改為 public：固定收支建立、修改共用同一套判斷（orig 帶 null＝必須啟用中）</remarks>
+    public async Task EnsureCategoriesAsync(TxnType type, int mainId, int? subId, int? origMainId, int? origSubId, CancellationToken ct)
     {
         var main = await db.MainCategories.AsNoTracking().FirstOrDefaultAsync(x => x.Id == mainId, ct);
         if (main is null || main.TxnType != type || (!main.IsActive && origMainId != mainId))
@@ -505,7 +532,17 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     private async Task<RecordDto?> LoadAsync(Guid id, long me, CancellationToken ct)
     {
         var r = await WithRefs().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return r is null ? null : ToDto(r, me);
+        return r is null ? null : (await ToDtosAsync([r], me, ct))[0];
+    }
+
+    /// <summary>
+    /// [新增] V007：來源 recurring 與 recurring_id 必須同時出現（D89）。違反代表程式錯誤，不是使用者錯誤；
+    /// 資料庫另有 ck_record_recurring_source 擋「有 recurring_id 但來源不是 recurring」。
+    /// </summary>
+    public static void EnsureRecurringLink(string source, Guid? recurringId)
+    {
+        if ((source == RecordSources.Recurring) != (recurringId is not null))
+            throw new InvalidOperationException("來源 recurring 必須且只能搭配 RecurringId");
     }
 
     public static void ValidateAmount(int amount)

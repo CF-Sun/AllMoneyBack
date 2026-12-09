@@ -126,6 +126,7 @@
     document.querySelectorAll(".budget-bar").forEach((el) => (el.style.width = `${el.dataset.w}%`));
     $("no-records").classList.toggle("hidden", t.count > 0);
     renderBalances();
+    renderRecurring(); // [新增] V007
     renderPie();
     renderTrend();
   }
@@ -146,6 +147,55 @@
         <a href="/settings" class="text-xs text-gray-500 hover:underline">管理</a></div>
       <ul class="divide-y divide-gray-100 text-sm">${rows}</ul>
       <div class="mt-1 flex items-center justify-between border-t border-gray-200 pt-2 text-sm"><span class="font-semibold text-gray-700">合計</span><span class="text-base font-bold ${balanceClass(b.total)}">${signedMoney(b.total)}</span></div>`;
+  }
+
+  // [新增] V007「近期固定收支」卡（H1～H5）：API 只在 scope=me 時給 recurring
+  const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+  function renderRecurring() {
+    const el = $("recurring-card");
+    const r = data.recurring;
+    el.classList.toggle("hidden", !r);
+    if (!r) return (el.innerHTML = "");
+    const md = (d) => {
+      const [, m, day] = d.split("-").map(Number);
+      return `${m}/${day}（${WEEK[new Date(d + "T00:00:00").getDay()]}）`;
+    };
+    const amount = (i) =>
+      i.type === "expense"
+        ? `<span class="font-semibold text-gray-900">−${money(i.amount)}</span>`
+        : i.type === "income"
+          ? `<span class="font-semibold text-green-600">+${money(i.amount)}</span>`
+          : `<span class="font-semibold text-gray-500">${money(i.amount)}</span>`;
+    const sub = (i) => (i.type === "transfer" && i.toAccount ? `${esc(i.account.name)} → ${esc(i.toAccount.name)}` : esc(i.account.name));
+    const paused =
+      r.systemPausedCount > 0
+        ? `<a href="/settings#recurring" class="mb-2 block rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-700 hover:underline">有 ${r.systemPausedCount} 筆固定收支已自動暫停，請到設定查看</a>`
+        : "";
+    let body;
+    if (!r.hasAny) {
+      body = `<p class="py-4 text-center text-sm text-gray-500">還沒有固定收支<a href="/settings#recurring" class="ml-2 font-medium text-green-700 underline underline-offset-2">前往設定</a></p>`;
+    } else if (r.items.length === 0) {
+      body = '<p class="py-4 text-center text-sm text-gray-500">接下來 30 天沒有要自動記帳的項目</p>';
+    } else {
+      const more = (r.upcomingCount ?? r.items.length) - r.items.length;
+      body =
+        `<ul class="divide-y divide-gray-100 text-sm">${r.items
+          .map(
+            (i) => `<li class="flex items-center justify-between gap-3 py-2">
+              <span class="w-20 shrink-0 text-gray-500">${md(i.date)}</span>
+              <span class="min-w-0 flex-1"><a href="/settings#recurring-${encodeURIComponent(i.recurringId)}" class="block truncate text-gray-700 hover:underline">${esc(i.name)}</a><span class="block truncate text-xs text-gray-400">${sub(i)}</span></span>
+              <span class="shrink-0">${amount(i)}</span></li>`
+          )
+          .join("")}</ul>` +
+        (more > 0 ? `<a href="/settings#recurring" class="mt-1 block py-1 text-center text-xs text-gray-500 hover:underline">還有 ${more} 筆，查看全部</a>` : "");
+    }
+    const totals = r.hasAny
+      ? `<div class="mt-1 border-t border-gray-200 pt-2 text-sm text-gray-600">本月尚未記帳的固定支出 <span class="font-semibold text-gray-900">${money(r.monthRemaining.expense)}</span> ／ 固定收入 <span class="font-semibold text-green-600">${money(r.monthRemaining.income)}</span></div>`
+      : "";
+    el.innerHTML = `<div class="mb-1 flex items-baseline justify-between">
+        <h2 id="recurring-card-title" class="font-semibold text-gray-700">近期固定收支（接下來 30 天）</h2>
+        <a href="/settings#recurring" class="text-xs text-gray-500 hover:underline">管理</a></div>
+      ${paused}${body}${totals}`;
   }
 
   function renderPie() {

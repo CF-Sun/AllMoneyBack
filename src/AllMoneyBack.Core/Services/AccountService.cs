@@ -14,8 +14,9 @@ public record AccountRef(int Id, string Name, bool IsActive);
 
 /// <summary>帳戶維護頁用（GET /api/accounts）</summary>
 /// <summary>[調整] V006：加期初餘額、今天的目前餘額、轉帳筆數（含垃圾桶，D81）</summary>
+/// <summary>[調整] V007：加 recurringCount（收支帳戶、轉出或轉入用到它的固定收支筆數，不論狀態，D99）</summary>
 public record AccountDto(int Id, string Name, int SortOrder, bool IsActive, bool IsDefault, int RecordCount,
-    long OpeningBalance = 0, long Balance = 0, int TransferCount = 0);
+    long OpeningBalance = 0, long Balance = 0, int TransferCount = 0, int RecurringCount = 0);
 
 /// <summary>
 /// [新增] 帳戶維護（US-27、US-28，SA 子帳戶 2.1、4.1）。
@@ -75,9 +76,25 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
             .GroupBy(r => r.AccountId).Select(g => new { g.Key, N = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var transfers = await TransferCountsAsync(me, ct);
+        var recurrings = await RecurringCountsAsync(me, ct);
         var balances = await _balances.BalancesAsync(me, null, ct);
         return list.Select(a => ToDto(a, counts.GetValueOrDefault(a.Id), transfers.GetValueOrDefault(a.Id),
-            balances.TryGetValue(a.Id, out var b) ? b.Balance : a.OpeningBalance)).ToList();
+            balances.TryGetValue(a.Id, out var b) ? b.Balance : a.OpeningBalance, recurrings.GetValueOrDefault(a.Id))).ToList();
+    }
+
+    /// <summary>[新增] V007：每個帳戶被幾筆固定收支用到（收支帳戶、轉出或轉入，不論狀態，D99）</summary>
+    private async Task<Dictionary<int, int>> RecurringCountsAsync(long me, CancellationToken ct)
+    {
+        var rows = await db.RecurringRules.AsNoTracking().Where(r => r.UserId == me)
+            .Select(r => new { r.AccountId, r.ToAccountId }).ToListAsync(ct);
+        var d = new Dictionary<int, int>();
+        foreach (var r in rows)
+        {
+            d[r.AccountId] = d.GetValueOrDefault(r.AccountId) + 1;
+            if (r.ToAccountId is { } to && to != r.AccountId) d[to] = d.GetValueOrDefault(to) + 1;
+        }
+
+        return d;
     }
 
     /// <summary>[新增] 每個帳戶被幾筆轉帳用到（轉出或轉入，含垃圾桶，D81）</summary>
@@ -92,8 +109,8 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
         return d;
     }
 
-    private static AccountDto ToDto(FundAccount a, int recordCount, int transferCount, long balance)
-        => new(a.Id, a.Name, a.SortOrder, a.IsActive, a.IsDefault, recordCount, a.OpeningBalance, balance, transferCount);
+    private static AccountDto ToDto(FundAccount a, int recordCount, int transferCount, long balance, int recurringCount = 0)
+        => new(a.Id, a.Name, a.SortOrder, a.IsActive, a.IsDefault, recordCount, a.OpeningBalance, balance, transferCount, recurringCount);
 
     /// <summary>[調整] V006 單一帳戶（含期初、目前餘額、轉帳筆數）</summary>
     public async Task<AccountDto> DtoAsync(long me, int id, CancellationToken ct = default)
@@ -101,7 +118,8 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
         var a = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.UserId == me, ct) ?? throw NotFound();
         var n = await db.Records.CountAsync(r => r.AccountId == id && r.OwnerUserId == me, ct);
         var t = await db.Transfers.CountAsync(x => x.UserId == me && (x.FromAccountId == id || x.ToAccountId == id), ct);
-        return ToDto(a, n, t, await _balances.BalanceAsync(me, id, ct));
+        var rc = await db.RecurringRules.CountAsync(x => x.UserId == me && (x.AccountId == id || x.ToAccountId == id), ct); // [新增] V007
+        return ToDto(a, n, t, await _balances.BalanceAsync(me, id, ct), rc);
     }
 
     /// <summary>對話用：本人全部帳戶（含停用），依排序</summary>
@@ -298,6 +316,8 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
                 if (await db.Records.AnyAsync(r => r.AccountId == id, ct)) throw InUse();
                 // [新增] V006：被任何轉帳（含垃圾桶，轉出或轉入）用到也只能停用（D81）
                 if (await db.Transfers.AnyAsync(t => t.UserId == me && (t.FromAccountId == id || t.ToAccountId == id), ct)) throw InUse();
+                // [新增] V007：被任何固定收支（不論狀態，收支帳戶、轉出或轉入）用到也只能停用（D99）
+                if (await db.RecurringRules.AnyAsync(r => r.UserId == me && (r.AccountId == id || r.ToAccountId == id), ct)) throw InUse();
 
                 var before = Audit(item);
                 db.Accounts.Remove(item);
@@ -313,7 +333,7 @@ public class AccountService(IAppDb db, AuditService audit, AppTime time, ILogger
         }
     }
 
-    private static AppException InUse() => new(ErrorCodes.AccountInUse, 409, "此帳戶已有紀錄或轉帳使用（含垃圾桶），只能停用不能刪除");
+    private static AppException InUse() => new(ErrorCodes.AccountInUse, 409, "此帳戶已有紀錄、轉帳或固定收支使用（含垃圾桶），只能停用不能刪除"); // [調整] V007 D99
 
     // ───────────── 內部 ─────────────
 

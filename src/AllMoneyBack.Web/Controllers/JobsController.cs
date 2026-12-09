@@ -26,6 +26,7 @@ public class JobsController(JobRunner runner, IServiceProvider services, ILogger
             },
             "push-daily" => async c => await services.GetRequiredService<PushJobs>().DailyAsync(c),
             "push-monthly" => async c => await services.GetRequiredService<PushJobs>().MonthlyAsync(c),
+            "recurring" => async c => await services.GetRequiredService<RecurringService>().RunDailyAsync(c), // [新增] V007（D91）
             _ => null,
         };
         if (work is null) return NotFound(new { code = "NOT_FOUND", message = "未知的排程" });

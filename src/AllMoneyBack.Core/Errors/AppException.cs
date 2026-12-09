@@ -32,6 +32,8 @@ public static class ErrorCodes
     public const string OtherCategoryMissing = "OTHER_CATEGORY_MISSING";
     public const string BalanceChanged = "BALANCE_CHANGED";
     public const string ReconcileDiffTooLarge = "RECONCILE_DIFF_TOO_LARGE";
+    public const string RecurringLimit = "RECURRING_LIMIT"; // [新增] 固定收支 SA 4.0
+    public const string RecurringEnded = "RECURRING_ENDED";
 }
 
 /// <summary>業務錯誤，由 Web 層轉為 { code, message, traceId } 回應</summary>

@@ -20,7 +20,7 @@ public enum JobOutcome
 /// </summary>
 public class JobRunner(IAppDb db, AppTime time)
 {
-    public static readonly IReadOnlyList<string> Names = ["backup", "purge-trash", "push-daily", "push-monthly"];
+    public static readonly IReadOnlyList<string> Names = ["backup", "purge-trash", "push-daily", "push-monthly", "recurring"]; // [調整] V007 加 recurring（D91）
 
     /// <summary>[新增] RUNNING 超過此時間視為失效，可接手重跑（SA 15.1 #3）</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(12);

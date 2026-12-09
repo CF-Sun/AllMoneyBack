@@ -19,6 +19,7 @@ public static class AuditSources
     {
         RecordSources.Line => Bot,
         RecordSources.WebChat => Chat,
+        RecordSources.Recurring => Job, // [新增] V007：固定收支自動產生由排程或立即產生寫入（D104）
         _ => Web,
     };
 }

@@ -71,7 +71,7 @@ public class MigrationRunner(string sqlitePath, string pgConnectionString, bool 
             return Fail(MigrationExit.PrecheckFailed, 0, [$"app_user 必須剛好一位已開通的主管理員（目前 {admins.Count} 位）。請主管理員先用 LINE 登入新系統。"]);
         var adminId = admins[0];
 
-        foreach (var table in new[] { "ledger_record", "txn_main_category", "txn_sub_category", "account_transfer" })
+        foreach (var table in new[] { "ledger_record", "txn_main_category", "txn_sub_category", "account_transfer", "recurring_rule" }) // [調整] V007 加 recurring_rule（SA 固定收支 3.6）
         {
             // 資料表名稱為程式內固定常數，非使用者輸入
             await using var cmd = new NpgsqlCommand($"SELECT EXISTS (SELECT 1 FROM {table})", pg);

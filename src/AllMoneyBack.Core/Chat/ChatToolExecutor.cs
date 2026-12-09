@@ -453,6 +453,7 @@ public class ChatToolExecutor(
         sub_category = r.SubCategory?.Name,
         account = r.Account.Name,
         note = r.Note,
+        recurring = r.Source == RecordSources.Recurring, // [新增] V007：固定收支自動產生（D102）
     };
 
     private static ToolResult Ok(object o, RecordDto? added = null) => new(JsonSerializer.Serialize(o, JsonOpts), false, added);

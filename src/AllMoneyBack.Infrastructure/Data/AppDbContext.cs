@@ -16,6 +16,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<LedgerRecord> Records => Set<LedgerRecord>();
     public DbSet<FundAccount> Accounts => Set<FundAccount>();
     public DbSet<AccountTransfer> Transfers => Set<AccountTransfer>();
+    public DbSet<RecurringRule> RecurringRules => Set<RecurringRule>(); // [新增] V007
+    public DbSet<RecurringOccurrence> RecurringOccurrences => Set<RecurringOccurrence>(); // [新增] V007
     public DbSet<UserSetting> UserSettings => Set<UserSetting>();
     public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
@@ -119,7 +121,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             {
                 t.HasCheckConstraint("ck_account_transfer_amount", "amount BETWEEN 1 AND 99999999");
                 t.HasCheckConstraint("ck_account_transfer_diff", "from_account_id <> to_account_id");
-                t.HasCheckConstraint("ck_account_transfer_source", "source IN ('line', 'web_chat', 'web_form')");
+                t.HasCheckConstraint("ck_account_transfer_source", "source IN ('line', 'web_chat', 'web_form', 'recurring')"); // [調整] V007
+                t.HasCheckConstraint("ck_transfer_recurring_source", "recurring_id IS NULL OR source = 'recurring'"); // [新增] V007
             });
             e.HasKey(x => x.Id).HasName("account_transfer_pkey");
             e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
@@ -147,11 +150,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.ToAccountId, x.UserId }).HasDatabaseName("ix_transfer_to");
             e.HasIndex(x => new { x.UserId, x.ClientRequestId }).IsUnique()
                 .HasDatabaseName("ux_transfer_user_client_req").HasFilter("client_request_id IS NOT NULL");
+            // [新增] V007：產生這筆的固定收支，必須屬於同一人（D89）
+            e.Property(x => x.RecurringId).HasColumnName("recurring_id");
+            e.HasOne<RecurringRule>().WithMany().HasForeignKey(x => new { x.RecurringId, x.UserId })
+                .HasPrincipalKey(r => new { r.Id, r.UserId }).HasConstraintName("fk_transfer_recurring").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.RecurringId, x.UserId }).HasDatabaseName("ix_transfer_recurring").HasFilter("recurring_id IS NOT NULL");
         });
 
         b.Entity<LedgerRecord>(e =>
         {
-            e.ToTable("ledger_record", t => t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1")); // [新增] V006
+            e.ToTable("ledger_record", t =>
+            {
+                t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1"); // [新增] V006
+                // [調整] V007：原 V001 欄位層級的 ledger_record_source_check 改名並加 recurring（3.3）
+                t.HasCheckConstraint("ck_record_source", "source IN ('line', 'web_chat', 'web_form', 'recurring')");
+                t.HasCheckConstraint("ck_record_recurring_source", "recurring_id IS NULL OR source = 'recurring'"); // [新增] V007
+                t.HasCheckConstraint("ck_record_recurring_not_fee", "recurring_id IS NULL OR transfer_id IS NULL"); // [新增] V007
+            });
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
             e.Property(x => x.OwnerUserId).HasColumnName("owner_user_id");
@@ -190,6 +205,94 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             // 與 SA 3.3 差異：建成 (transfer_id, owner_user_id)，同時滿足 EF 對複合外鍵的索引需求；
             // transfer_id 是轉帳主鍵且外鍵強制 owner = 轉帳擁有者，所以唯一性與「一筆轉帳最多一筆手續費」等價
             e.HasIndex(x => new { x.TransferId, x.OwnerUserId }).IsUnique().HasDatabaseName("ux_record_transfer_fee").HasFilter("transfer_id IS NOT NULL");
+            // [新增] V007：產生這筆的固定收支，複合外鍵保證只能連到自己的設定（D89）
+            e.Property(x => x.RecurringId).HasColumnName("recurring_id");
+            e.HasOne<RecurringRule>().WithMany().HasForeignKey(x => new { x.RecurringId, x.OwnerUserId })
+                .HasPrincipalKey(r => new { r.Id, r.UserId }).HasConstraintName("fk_record_recurring").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => new { x.RecurringId, x.OwnerUserId }).HasDatabaseName("ix_record_recurring").HasFilter("recurring_id IS NOT NULL");
+        });
+
+        // [新增] V007：固定收支設定（SA 固定收支 3.2、3.3）。CHECK 與 Migration 的 SQL 原文相同
+        b.Entity<RecurringRule>(e =>
+        {
+            e.ToTable("recurring_rule", t =>
+            {
+                t.HasCheckConstraint("ck_recurring_amount", "amount BETWEEN 1 AND 99999999");
+                t.HasCheckConstraint("ck_recurring_kind",
+                    "(txn_type IN (1, 2) AND main_category_id IS NOT NULL AND to_account_id IS NULL) OR (txn_type IS NULL AND main_category_id IS NULL AND sub_category_id IS NULL AND to_account_id IS NOT NULL AND to_account_id <> account_id)");
+                t.HasCheckConstraint("ck_recurring_schedule",
+                    "(frequency = 'monthly' AND month_of_year IS NULL AND day_of_month BETWEEN 1 AND 31) OR (frequency = 'yearly' AND month_of_year BETWEEN 1 AND 12 AND day_of_month BETWEEN 1 AND CASE WHEN month_of_year = 2 THEN 29 WHEN month_of_year IN (4, 6, 9, 11) THEN 30 ELSE 31 END)");
+                t.HasCheckConstraint("ck_recurring_end",
+                    "(end_type = 'never' AND end_date IS NULL AND total_count IS NULL) OR (end_type = 'until' AND end_date IS NOT NULL AND end_date >= start_date AND total_count IS NULL) OR (end_type = 'count' AND end_date IS NULL AND total_count BETWEEN 1 AND 360 AND generated_count <= total_count)");
+                t.HasCheckConstraint("ck_recurring_generated", "generated_count >= 0");
+                t.HasCheckConstraint("ck_recurring_status",
+                    "(status = 'active' AND next_due_date IS NOT NULL AND paused_by IS NULL AND pause_reason IS NULL AND paused_at IS NULL) OR (status = 'paused' AND next_due_date IS NULL AND paused_at IS NOT NULL AND (paused_by = 'user' OR (paused_by = 'system' AND pause_reason IS NOT NULL))) OR (status = 'ended' AND next_due_date IS NULL AND paused_by IS NULL AND pause_reason IS NULL AND paused_at IS NULL)");
+                t.HasCheckConstraint("ck_recurring_next",
+                    "next_due_date IS NULL OR (next_due_date >= start_date AND (last_due_date IS NULL OR next_due_date > last_due_date))");
+            });
+            e.HasKey(x => x.Id).HasName("recurring_rule_pkey");
+            e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.TxnType).HasColumnName("txn_type");
+            e.Property(x => x.Amount).HasColumnName("amount");
+            e.Property(x => x.MainCategoryId).HasColumnName("main_category_id");
+            e.Property(x => x.SubCategoryId).HasColumnName("sub_category_id");
+            e.Property(x => x.AccountId).HasColumnName("account_id");
+            e.Property(x => x.ToAccountId).HasColumnName("to_account_id");
+            e.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
+            e.Property(x => x.Frequency).HasColumnName("frequency").HasMaxLength(7).IsRequired();
+            e.Property(x => x.MonthOfYear).HasColumnName("month_of_year");
+            e.Property(x => x.DayOfMonth).HasColumnName("day_of_month");
+            e.Property(x => x.StartDate).HasColumnName("start_date");
+            e.Property(x => x.EndType).HasColumnName("end_type").HasMaxLength(5).IsRequired().HasDefaultValue(RecurringEndType.Never);
+            e.Property(x => x.EndDate).HasColumnName("end_date");
+            e.Property(x => x.TotalCount).HasColumnName("total_count");
+            e.Property(x => x.GeneratedCount).HasColumnName("generated_count");
+            e.Property(x => x.LastDueDate).HasColumnName("last_due_date");
+            e.Property(x => x.NextDueDate).HasColumnName("next_due_date");
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(6).IsRequired().HasDefaultValue(RecurringStatus.Active);
+            e.Property(x => x.PausedBy).HasColumnName("paused_by").HasMaxLength(6);
+            e.Property(x => x.PauseReason).HasColumnName("pause_reason").HasMaxLength(200);
+            e.Property(x => x.PausedAt).HasColumnName("paused_at");
+            e.Property(x => x.ClientRequestId).HasColumnName("client_request_id");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.Property(x => x.Version).IsRowVersion();
+            e.Ignore(x => x.IsTransfer);
+            e.HasAlternateKey(x => new { x.Id, x.UserId }).HasName("uq_recurring_rule_id_user");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).HasConstraintName("fk_recurring_rule_user_id").OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => new { x.MainCategoryId, x.TxnType })
+                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_recurring_main_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.SubCategory).WithMany().HasForeignKey(x => new { x.SubCategoryId, x.MainCategoryId })
+                .HasPrincipalKey(sc => new { sc.Id, sc.MainCategoryId }).HasConstraintName("fk_recurring_sub_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.Account).WithMany().HasForeignKey(x => new { x.AccountId, x.UserId })
+                .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_recurring_account").OnDelete(DeleteBehavior.NoAction);
+            e.HasOne(x => x.ToAccount).WithMany().HasForeignKey(x => new { x.ToAccountId, x.UserId })
+                .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_recurring_to_account").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => x.UserId).HasDatabaseName("ix_recurring_user");
+            e.HasIndex(x => x.NextDueDate).HasDatabaseName("ix_recurring_due").HasFilter("status = 'active'");
+            e.HasIndex(x => new { x.MainCategoryId, x.TxnType }).HasDatabaseName("ix_recurring_main");
+            e.HasIndex(x => new { x.SubCategoryId, x.MainCategoryId }).HasDatabaseName("ix_recurring_sub");
+            e.HasIndex(x => new { x.AccountId, x.UserId }).HasDatabaseName("ix_recurring_account");
+            e.HasIndex(x => new { x.ToAccountId, x.UserId }).HasDatabaseName("ix_recurring_to_account");
+            e.HasIndex(x => new { x.UserId, x.ClientRequestId }).IsUnique()
+                .HasDatabaseName("ux_recurring_user_client_req").HasFilter("client_request_id IS NOT NULL");
+        });
+
+        // [新增] V007：每一期的處理紀錄（D88）。record_id／transfer_id 刻意不加外鍵（紀錄清除後仍要永久保留）
+        b.Entity<RecurringOccurrence>(e =>
+        {
+            e.ToTable("recurring_occurrence", t => t.HasCheckConstraint("ck_occurrence_outcome",
+                "(outcome = 'generated' AND num_nonnulls(record_id, transfer_id) = 1 AND message IS NULL) OR (outcome IN ('failed', 'skipped') AND record_id IS NULL AND transfer_id IS NULL AND message IS NOT NULL)"));
+            e.HasKey(x => new { x.RecurringId, x.DueDate }).HasName("recurring_occurrence_pkey");
+            e.Property(x => x.RecurringId).HasColumnName("recurring_id");
+            e.Property(x => x.DueDate).HasColumnName("due_date");
+            e.Property(x => x.Outcome).HasColumnName("outcome").HasMaxLength(9).IsRequired();
+            e.Property(x => x.RecordId).HasColumnName("record_id");
+            e.Property(x => x.TransferId).HasColumnName("transfer_id");
+            e.Property(x => x.Message).HasColumnName("message").HasMaxLength(200);
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.HasOne<RecurringRule>().WithMany().HasForeignKey(x => x.RecurringId).HasConstraintName("fk_occurrence_recurring").OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<UserSetting>(e =>
