@@ -10,6 +10,9 @@ public record ChatResult(string Reply, IReadOnlyList<RecordDto> AddedRecords)
 {
     /// <summary>[新增] V006：本輪新增的轉帳（LINE 轉帳卡片用）</summary>
     public IReadOnlyList<TransferDto> AddedTransfers { get; init; } = [];
+
+    /// <summary>[新增] V008：本輪打字修正後要送出的新確認卡片（LINE，最多 3 張）</summary>
+    public IReadOnlyList<Receipts.ReceiptCardView> UpdatedDrafts { get; init; } = [];
 }
 
 public class ChatOptions
@@ -33,7 +36,8 @@ public class ChatService(
     TransferService transfers,
     AppTime time,
     ChatOptions options,
-    ILogger<ChatService> logger)
+    ILogger<ChatService> logger,
+    Receipts.ReceiptDraftService? drafts = null)
 {
     public const int MaxToolIterations = 8;
     public const string ChannelLine = "line";
@@ -49,9 +53,14 @@ public class ChatService(
         // [新增] 對話開始時補建預設帳戶（D34-3），並讀取本人帳戶（含停用，T1）
         await accounts.EnsureDefaultAsync(user.Id, user.Id, AuditSources.FromRecordSource(source), ct);
         var myAccounts = await accounts.SnapshotAsync(user.Id, ct);
-        var system = ChatTools.SystemPrompt(time.Today, tree, myAccounts);
-        var tools = ChatTools.Build(tree);
-        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts, transfers);
+        // [新增] V008：LINE 通道列出本人開著的卡片（讀之前先把過期的改 expired），並一律帶卡片工具（SA 收據照片 4.5）
+        var line = channel == ChannelLine && drafts is not null;
+        var open = line ? await drafts!.ListOpenAsync(user.Id, Receipts.ReceiptDraftService.MaxOpenInPrompt + 1, ct) : [];
+        var draftLines = open.Take(Receipts.ReceiptDraftService.MaxOpenInPrompt).Select(d => DraftLine(d, tree, myAccounts)).ToList();
+        var system = ChatTools.SystemPrompt(time.Today, tree, myAccounts, line, draftLines, Math.Max(0, open.Count - draftLines.Count));
+        var tools = ChatTools.Build(tree, line);
+        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts, transfers, line ? drafts : null);
+        var updatedDrafts = new List<Receipts.ReceiptCardView>();
 
         var past = await history.LoadAsync(user.Id, channel, ct);
         var newMessages = new List<StoredMessage> { new("user", JsonValue.Create(userText)!, "turn") };
@@ -73,7 +82,7 @@ public class ChatService(
                     var capped = EnsureTransferMentioned(EnsureAccountMentioned(StepLimitReply(added.Count + addedTransfers.Count), added), addedTransfers);
                     newMessages.Add(new StoredMessage("assistant", JsonValue.Create(capped)!, "part"));
                     await history.AppendAsync(user.Id, channel, newMessages, ct);
-                    return new ChatResult(capped, added) { AddedTransfers = addedTransfers };
+                    return new ChatResult(capped, added) { AddedTransfers = addedTransfers, UpdatedDrafts = updatedDrafts };
                 }
 
                 iterations++;
@@ -86,6 +95,11 @@ public class ChatService(
                     var result = await executor.RunAsync(name, input, ct);
                     if (result.Added is not null) added.Add(result.Added);
                     if (result.AddedTransfer is not null) addedTransfers.Add(result.AddedTransfer);
+                    if (result.UpdatedDraft is { } card)
+                    {
+                        updatedDrafts.RemoveAll(c => c.DraftId == card.DraftId); // 同一張改兩次只送最後一張
+                        updatedDrafts.Add(card);
+                    }
                     results.Add(new JsonObject
                     {
                         ["type"] = "tool_result",
@@ -109,7 +123,7 @@ public class ChatService(
             text = EnsureTransferMentioned(EnsureAccountMentioned(text, added), addedTransfers);
             newMessages.Add(new StoredMessage("assistant", finalContent.DeepClone(), "part"));
             await history.AppendAsync(user.Id, channel, newMessages, ct);
-            return new ChatResult(text, added) { AddedTransfers = addedTransfers };
+            return new ChatResult(text, added) { AddedTransfers = addedTransfers, UpdatedDrafts = updatedDrafts };
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -130,8 +144,35 @@ public class ChatService(
                 logger.LogWarning(saveEx, "Failed to save chat history");
             }
 
-            return new ChatResult(friendly, added) { AddedTransfers = addedTransfers };
+            return new ChatResult(friendly, added) { AddedTransfers = addedTransfers, UpdatedDrafts = updatedDrafts };
         }
+    }
+
+    /// <summary>
+    /// [新增] V008：系統提示詞中的一張卡片（SA 收據照片 4.5）：
+    /// - draft_id=…｜待確認｜全家｜$85｜2026-12-10｜餐飲／早餐｜【現金】｜14:02 傳的
+    /// </summary>
+    public string DraftLine(ReceiptDraft d, CategoryTree tree, IReadOnlyList<FundAccount> accounts)
+    {
+        var main = d.MainCategoryId is { } mid ? tree.FindMain(mid) : null;
+        var sub = main?.Subs.FirstOrDefault(s => s.Id == d.SubCategoryId);
+        var cat = main is null ? "（預設主分類）" : sub is null ? main.Name : $"{main.Name}／{sub.Name}";
+        var acct = accounts.FirstOrDefault(a => a.Id == d.AccountId)?.Name ?? AccountService.DefaultName;
+        var status = d.Status switch
+        {
+            ReceiptDraftStatus.AskAmount => "等待金額（候選：" + string.Join("、",
+                Receipts.ReceiptDraftService.Candidates(d.AmountCandidates).Select(c => $"{Line.FlexBuilder.Money(c.Amount)} {c.Label}".Trim())) + "）",
+            ReceiptDraftStatus.AskPaid => "等待是否已繳",
+            _ => "待確認",
+        };
+        var parts = new List<string> { $"draft_id={d.Id:N}", status, d.Merchant ?? d.Note ?? "（無店家）" };
+        if (d.Amount is { } a) parts.Add(Line.FlexBuilder.Money(a));
+        if (d.RecordDate is { } rd) parts.Add(Time.DateRange.Fmt(rd));
+        parts.Add(cat);
+        parts.Add($"【{acct}】");
+        if (d.InvoiceNumber is not null) parts.Add($"發票 {d.InvoiceNumber}");
+        parts.Add($"{time.ToLocal(d.CreatedAt):HH:mm} 傳的");
+        return "- " + string.Join("｜", parts);
     }
 
     /// <summary>

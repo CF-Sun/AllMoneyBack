@@ -33,6 +33,9 @@ public record RecordDto(
 
     /// <summary>[新增] V007：產生這筆的固定收支；只有自己的紀錄且設定還在時才有值（D100、Q3）</summary>
     public RecurringRef? Recurring { get; init; }
+
+    /// <summary>[新增] V008：發票號碼；只有自己的紀錄才有值（D117，同 D72、D100）</summary>
+    public string? InvoiceNumber { get; init; }
 }
 
 public record DailyTotal(string Date, long Expense, long Income); // [調整] 彙總用 long（BUG-07）
@@ -94,6 +97,9 @@ public record RecordCreate
 
     /// <summary>[新增] V007：產生這筆的固定收支。只給 RecurringService 用，來源必須是 recurring（D89）</summary>
     public Guid? RecurringId { get; init; }
+
+    /// <summary>[新增] V008：發票號碼。只給照片確認卡片用，來源必須是 line_photo（D117）</summary>
+    public string? InvoiceNumber { get; init; }
 }
 
 /// <summary>修改紀錄（部分欄位）。Set* 表示該欄位有提供</summary>
@@ -114,6 +120,9 @@ public record RecordPatch
     /// <summary>xmin 版本；null 表示不檢查（對話記帳由 EF 的 xmin concurrency token 檢查）</summary>
     public uint? Version { get; init; }
 }
+
+/// <summary>[新增] V008：purge-trash 的清除筆數</summary>
+public record PurgeResult(int Records, int Transfers, int WebhookEvents, int ReceiptDrafts, int ReceiptUsageRows);
 
 /// <summary>帳務紀錄（US-05～US-07、US-11）</summary>
 public class RecordService(IAppDb db, AuditService audit, AppTime time)
@@ -150,6 +159,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         Recurring = r.OwnerUserId == me && r.RecurringId is { } rid && recurringNames is not null && recurringNames.TryGetValue(rid, out var name)
             ? new RecurringRef(rid, name)
             : null,
+        InvoiceNumber = r.OwnerUserId == me ? r.InvoiceNumber : null, // [新增] V008
     };
 
     /// <summary>[新增] V007：批次帶出本人紀錄的固定收支名稱（一次查詢）</summary>
@@ -248,6 +258,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
         var note = NormalizeNote(input.Note);
         if (!RecordSources.All.Contains(source)) throw AppException.Validation("來源不正確");
         EnsureRecurringLink(source, input.RecurringId);
+        EnsureInvoiceNumber(source, input.InvoiceNumber); // [新增] V008
 
         var mainId = input.MainCategoryId ?? await DefaultMainCategoryIdAsync(input.Type, ct);
         await EnsureCategoriesAsync(input.Type, mainId, input.SubCategoryId, null, null, ct);
@@ -270,6 +281,7 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
             Source = source,
             ClientRequestId = input.ClientRequestId,
             RecurringId = input.RecurringId, // [新增] V007
+            InvoiceNumber = input.InvoiceNumber, // [新增] V008
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -464,14 +476,28 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     /// <summary>[新增] V006：同一交易先清轉帳（含手續費），再清紀錄與 Webhook 去重紀錄（D69）</summary>
     public async Task<(int Records, int Transfers, int WebhookEvents)> PurgeAllAsync(CancellationToken ct = default)
     {
-        var cutoff = time.UtcNow.AddDays(-TrashDays);
-        var eventCutoff = time.UtcNow.AddDays(-7);
+        var r = await PurgeEverythingAsync(ct);
+        return (r.Records, r.Transfers, r.WebhookEvents);
+    }
+
+    /// <summary>
+    /// [新增] V008：purge-trash 排程。同一交易：轉帳、紀錄、Webhook 去重紀錄，加上過期的確認卡片與 400 天前的照片用量（SA 收據照片 4.8）。
+    /// 卡片先刪（卡片的 record_id 外鍵是 SET NULL，順序不影響正確性，只是少做一次更新）。
+    /// </summary>
+    public async Task<PurgeResult> PurgeEverythingAsync(CancellationToken ct = default)
+    {
+        var now = time.UtcNow;
+        var cutoff = now.AddDays(-TrashDays);
+        var eventCutoff = now.AddDays(-7);
+        var usageCutoff = time.Today.AddDays(-400);
         return await DbTx.RunAsync(db, async () =>
         {
+            var d = await db.ReceiptDrafts.Where(x => x.ExpiresAt < now).ExecuteDeleteAsync(ct);
+            var u = await db.ReceiptPhotoUsages.Where(x => x.UsageDate < usageCutoff).ExecuteDeleteAsync(ct);
             var t = await new TransferService(db, audit, time).PurgeExpiredAsync(cutoff, ct);
             var n = await db.Records.Where(r => r.DeletedAt != null && r.DeletedAt < cutoff).ExecuteDeleteAsync(ct);
             var e = await db.LineWebhookEvents.Where(x => x.ReceivedAt < eventCutoff).ExecuteDeleteAsync(ct);
-            return (n, t, e);
+            return new PurgeResult(n, t, e, d, u);
         }, ct);
     }
 
@@ -543,6 +569,17 @@ public class RecordService(IAppDb db, AuditService audit, AppTime time)
     {
         if ((source == RecordSources.Recurring) != (recurringId is not null))
             throw new InvalidOperationException("來源 recurring 必須且只能搭配 RecurringId");
+    }
+
+    /// <summary>
+    /// [新增] V008：發票號碼只能由照片確認卡片寫入（來源 line_photo），且格式為 2 個大寫英文＋8 位數字（D117）。
+    /// 違反代表程式錯誤（網站與對話 API 沒有這個欄位），不是使用者錯誤。
+    /// </summary>
+    public static void EnsureInvoiceNumber(string source, string? invoiceNumber)
+    {
+        if (invoiceNumber is null) return;
+        if (source != RecordSources.LinePhoto) throw new InvalidOperationException("發票號碼只能搭配來源 line_photo");
+        if (!Receipts.EInvoiceQr.IsInvoiceNumber(invoiceNumber)) throw new InvalidOperationException("發票號碼格式不正確");
     }
 
     public static void ValidateAmount(int amount)

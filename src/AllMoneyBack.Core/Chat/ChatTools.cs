@@ -29,8 +29,17 @@ public static class ChatTools
         return active.Count == 0 ? "- （無）" : string.Join("\n", active.Select(a => a.IsDefault ? $"- {a.Name}（預設）" : $"- {a.Name}"));
     }
 
-    public static string SystemPrompt(DateOnly today, CategoryTree tree, IReadOnlyList<FundAccount>? accounts = null)
+    /// <summary>
+    /// [調整] V008：receiptRules＝LINE 通道（加規則第 14 條）；openDrafts＝本人開著的卡片（每行一張，已格式化），moreDrafts＝清單外還有幾張
+    /// </summary>
+    public static string SystemPrompt(DateOnly today, CategoryTree tree, IReadOnlyList<FundAccount>? accounts = null,
+        bool receiptRules = false, IReadOnlyList<string>? openDrafts = null, int moreDrafts = 0)
     {
+        var draftSection = openDrafts is { Count: > 0 }
+            ? "\n## 尚未確認的單據卡片（還沒記帳）\n" + string.Join("\n", openDrafts) + (moreDrafts > 0 ? $"\n另有 {moreDrafts} 張較早的卡片" : "") + "\n"
+            : "";
+        var rule14 = receiptRules ? "\n" + ReceiptRule : "";
+
         var defaultAccount = accounts?.FirstOrDefault(a => a.IsDefault)?.Name ?? AccountService.DefaultName;
         var defaultExpense = tree.ActiveMains(TxnType.Expense).FirstOrDefault()?.Name ?? "（無）";
         var defaultIncome = tree.ActiveMains(TxnType.Income).FirstOrDefault()?.Name ?? "（無）";
@@ -48,7 +57,7 @@ public static class ChatTools
 
             ## 使用者的帳戶（錢放在哪裡，只能用以下名稱）
             {AccountsText(accounts)}
-
+            {draftSection}
             ## 規則
             1. 使用者以自然語言記帳，例如「今天午餐120」→ 呼叫 add_record。
             2. 未指定日期 → 預設今天。
@@ -79,7 +88,7 @@ public static class ChatTools
                - 修改轉帳請使用者到網站，或先用 delete_transfer 刪除再重記。
                - 查轉帳用 query_transfers；刪除轉帳用 delete_transfer，一樣要二次確認（先 confirm=false，使用者同意後 confirm=true）。
                - add_transfer 回傳找不到帳戶、帳戶已停用或兩邊相同的錯誤時，必須反問使用者，不可自己改帳戶重試。
-            13. 使用者要設定、修改或查詢固定收支（每月自動記帳）時，請他到網站的設定頁『固定收支』操作；你只能查詢、修改、刪除已經記好的紀錄。
+            13. 使用者要設定、修改或查詢固定收支（每月自動記帳）時，請他到網站的設定頁『固定收支』操作；你只能查詢、修改、刪除已經記好的紀錄。{rule14}
 
             ## 回覆風格
             - 繁體中文（台灣用語），精簡友善，適合在 LINE 上閱讀（避免 Markdown 表格，可用「•」列點）。
@@ -91,6 +100,19 @@ public static class ChatTools
             - 不要在回覆中出現紀錄 id 這種技術細節。
             """;
     }
+
+    /// <summary>[新增] V008 規則第 14 條（SA 收據照片 4.5），只在 LINE 通道加入</summary>
+    public const string ReceiptRule = """
+        14. 「尚未確認的單據卡片」是使用者傳照片產生、還沒記帳的卡片：
+           - 使用者要改卡片上的金額、日期、主分類、子分類、帳戶、備註時，用 update_receipt_draft，不要用 add_record 或 update_record。
+           - 只有一張卡片時就是那一張；有多張又判斷不出是哪一張時，列出各張的店家與金額反問，不要猜。
+           - 「等待金額」的卡片：使用者回覆金額（例「是 1,280」）時用 update_receipt_draft 帶 amount。
+           - 「等待是否已繳」的卡片：使用者說「已繳」「繳了」時用 update_receipt_draft 帶 paid=true；說還沒繳就請他繳了再說。
+           - 使用者說「不要記」「取消那張」時用 cancel_receipt_draft。
+           - 修改後一定要告訴使用者「請按新卡片的『確認記帳』」。你不能代替使用者按確認：使用者打「確認」「好」「記吧」時，請他按卡片上的「確認記帳」按鈕。
+           - 照片記帳只能記支出；使用者說這是收入時，回「照片記帳只能記支出，收入請直接打字記，例如『薪水 30000』」。
+           - 清單中沒有的卡片（已記帳、已取消、已過期）不能再改；已記帳的那一筆照一般紀錄的規則修改或刪除。
+        """;
 
     private static JsonObject Str(string description, IEnumerable<string>? enumValues = null)
     {
@@ -104,7 +126,58 @@ public static class ChatTools
 
     private static JsonObject TypeEnum(string description) => Str(description, ["expense", "income"]);
 
-    public static JsonArray Build(CategoryTree tree)
+    /// <summary>[調整] V008：includeReceiptTools＝LINE 通道一律帶 update_receipt_draft、cancel_receipt_draft（避免歷史中有工具呼叫、本輪卻沒定義）</summary>
+    public static JsonArray Build(CategoryTree tree, bool includeReceiptTools = false)
+    {
+        var tools = BuildBase(tree);
+        if (includeReceiptTools)
+        {
+            foreach (var t in ReceiptTools(tree)) tools.Add(t);
+        }
+
+        return tools;
+    }
+
+    /// <summary>[新增] V008 卡片工具（SA 收據照片 4.5）。主／子分類只列支出</summary>
+    public static IEnumerable<JsonObject> ReceiptTools(CategoryTree tree)
+    {
+        var mains = tree.ActiveMains(TxnType.Expense).ToList();
+        var subs = mains.SelectMany(CategoryTree.SelectableSubs).Select(x => x.Name).ToList();
+        yield return new JsonObject
+        {
+            ["name"] = "update_receipt_draft",
+            ["description"] = "修改一張尚未確認的單據卡片（不會記帳）。只能改『尚未確認的單據卡片』清單中的卡片；修改後系統會送出新卡片，使用者仍要按『確認記帳』才會記帳。",
+            ["input_schema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["draft_id"] = Str("卡片的 draft_id"),
+                    ["amount"] = Int("新金額（元）"),
+                    ["date"] = Str("新日期 YYYY-MM-DD"),
+                    ["main_category"] = Str("新主分類（只能是支出主分類）", mains.Select(m => m.Name)),
+                    ["sub_category"] = Str("新子分類；none 表示不選", subs.Append("none")),
+                    ["account"] = Str("新帳戶名稱"),
+                    ["note"] = Str("新備註"),
+                    ["paid"] = new JsonObject { ["type"] = "boolean", ["description"] = "使用者確認帳單已繳（只用於等待是否已繳的卡片）" },
+                },
+                ["required"] = new JsonArray("draft_id"),
+            },
+        };
+        yield return new JsonObject
+        {
+            ["name"] = "cancel_receipt_draft",
+            ["description"] = "取消一張尚未確認的單據卡片，這張照片不會記帳。",
+            ["input_schema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject { ["draft_id"] = Str("卡片的 draft_id") },
+                ["required"] = new JsonArray("draft_id"),
+            },
+        };
+    }
+
+    private static JsonArray BuildBase(CategoryTree tree)
     {
         var activeMains = tree.Mains.Where(m => m.IsActive).OrderBy(m => m.SortOrder).ToList();
         var mainNames = activeMains.Select(m => m.Name).ToList();

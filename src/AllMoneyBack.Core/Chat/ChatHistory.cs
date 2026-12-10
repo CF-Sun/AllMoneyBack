@@ -23,6 +23,13 @@ public class ChatHistory(IAppDb db)
         return messages.Skip(start).ToList();
     }
 
+    /// <summary>[新增] V008：內容中有 "type":"image"（或 base64 影像來源）就視為影像</summary>
+    public static bool ContainsImage(JsonNode? content)
+    {
+        var json = content?.ToJsonString() ?? "";
+        return json.Contains("\"type\":\"image\"", StringComparison.Ordinal) || json.Contains("\"media_type\":\"image/", StringComparison.Ordinal);
+    }
+
     public async Task<IReadOnlyList<StoredMessage>> LoadAsync(long userId, string channel, CancellationToken ct = default)
     {
         var rows = await db.ChatMessages.AsNoTracking()
@@ -37,6 +44,10 @@ public class ChatHistory(IAppDb db)
 
     public async Task AppendAsync(long userId, string channel, IReadOnlyList<StoredMessage> messages, CancellationToken ct = default)
     {
+        // [新增] V008：照片絕不寫進對話上下文（US-63、SA 收據照片 5.9 程式防呆）
+        if (messages.Any(m => ContainsImage(m.Content)))
+            throw new InvalidOperationException("對話上下文不可包含影像內容");
+
         // [新增] BUG-01：只寫入對話訊息，先丟掉 ChangeTracker 中其他尚未儲存的異動（例如驗證失敗的紀錄修改）
         db.ClearTracker();
         var baseTime = DateTimeOffset.UtcNow;

@@ -484,6 +484,11 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("deleted_at");
 
+                    b.Property<string>("InvoiceNumber")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("invoice_number");
+
                     b.Property<int>("MainCategoryId")
                         .HasColumnType("integer")
                         .HasColumnName("main_category_id");
@@ -550,6 +555,10 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasDatabaseName("ux_record_owner_client_req")
                         .HasFilter("client_request_id IS NOT NULL");
 
+                    b.HasIndex("OwnerUserId", "InvoiceNumber")
+                        .HasDatabaseName("ix_record_owner_invoice")
+                        .HasFilter("invoice_number IS NOT NULL AND deleted_at IS NULL");
+
                     b.HasIndex("RecurringId", "OwnerUserId")
                         .HasDatabaseName("ix_record_recurring")
                         .HasFilter("recurring_id IS NOT NULL");
@@ -563,11 +572,13 @@ namespace AllMoneyBack.Infrastructure.Migrations
 
                     b.ToTable("ledger_record", null, t =>
                         {
+                            t.HasCheckConstraint("ck_record_invoice_number", "invoice_number IS NULL OR (invoice_number ~ '^[A-Z]{2}[0-9]{8}$' AND transfer_id IS NULL AND recurring_id IS NULL)");
+
                             t.HasCheckConstraint("ck_record_recurring_not_fee", "recurring_id IS NULL OR transfer_id IS NULL");
 
                             t.HasCheckConstraint("ck_record_recurring_source", "recurring_id IS NULL OR source = 'recurring'");
 
-                            t.HasCheckConstraint("ck_record_source", "source IN ('line', 'web_chat', 'web_form', 'recurring')");
+                            t.HasCheckConstraint("ck_record_source", "source IN ('line', 'web_chat', 'web_form', 'recurring', 'line_photo')");
 
                             t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1");
                         });
@@ -649,6 +660,249 @@ namespace AllMoneyBack.Infrastructure.Migrations
                     b.HasIndex("UpdatedBy");
 
                     b.ToTable("txn_main_category", (string)null);
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.ReceiptDraft", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<bool?>("AccountDefaulted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("account_defaulted");
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("account_id");
+
+                    b.Property<int?>("Amount")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("AmountCandidates")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("amount_candidates");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<bool?>("DateOnReceipt")
+                        .HasColumnType("boolean")
+                        .HasColumnName("date_on_receipt");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<bool>("FromQr")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("from_qr");
+
+                    b.Property<string>("InvoiceNumber")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("invoice_number");
+
+                    b.Property<string>("LineMessageId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("line_message_id");
+
+                    b.Property<int?>("MainCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("main_category_id");
+
+                    b.Property<bool?>("MainDefaulted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("main_defaulted");
+
+                    b.Property<string>("Merchant")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("merchant");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("note");
+
+                    b.Property<DateOnly?>("RecordDate")
+                        .HasColumnType("date")
+                        .HasColumnName("record_date");
+
+                    b.Property<Guid?>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("resolved_at");
+
+                    b.Property<short>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)1)
+                        .HasColumnName("revision");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("pending")
+                        .HasColumnName("status");
+
+                    b.Property<int?>("SubCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("sub_category_id");
+
+                    b.Property<short>("TxnType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)1)
+                        .HasColumnName("txn_type");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("receipt_draft_pkey");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("ix_receipt_draft_expires");
+
+                    b.HasIndex("RecordId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_receipt_draft_record");
+
+                    b.HasIndex("AccountId", "UserId")
+                        .HasDatabaseName("ix_receipt_draft_account")
+                        .HasFilter("account_id IS NOT NULL");
+
+                    b.HasIndex("MainCategoryId", "TxnType")
+                        .HasDatabaseName("ix_receipt_draft_main")
+                        .HasFilter("main_category_id IS NOT NULL");
+
+                    b.HasIndex("SubCategoryId", "MainCategoryId")
+                        .HasDatabaseName("ix_receipt_draft_sub")
+                        .HasFilter("sub_category_id IS NOT NULL");
+
+                    b.HasIndex("UserId", "CreatedAt")
+                        .HasDatabaseName("ix_receipt_draft_user_open")
+                        .HasFilter("status IN ('pending', 'ask_amount', 'ask_paid')");
+
+                    b.HasIndex("UserId", "LineMessageId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_receipt_draft_message");
+
+                    b.ToTable("receipt_draft", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_receipt_draft_amount", "amount BETWEEN 1 AND 99999999");
+
+                            t.HasCheckConstraint("ck_receipt_draft_expires", "expires_at > created_at");
+
+                            t.HasCheckConstraint("ck_receipt_draft_invoice", "invoice_number ~ '^[A-Z]{2}[0-9]{8}$'");
+
+                            t.HasCheckConstraint("ck_receipt_draft_message_id", "line_message_id ~ '^[0-9]{1,32}$'");
+
+                            t.HasCheckConstraint("ck_receipt_draft_revision", "revision BETWEEN 1 AND 50");
+
+                            t.HasCheckConstraint("ck_receipt_draft_state", "(status IN ('pending', 'ask_paid') AND amount IS NOT NULL AND amount_candidates IS NULL AND num_nulls(record_date, date_on_receipt, main_defaulted, account_defaulted) = 0 AND resolved_at IS NULL AND record_id IS NULL) OR (status = 'ask_amount' AND amount IS NULL AND jsonb_typeof(amount_candidates) = 'array' AND jsonb_array_length(amount_candidates) BETWEEN 2 AND 5 AND num_nulls(record_date, date_on_receipt, main_defaulted, account_defaulted) = 0 AND resolved_at IS NULL AND record_id IS NULL) OR (status IN ('confirmed', 'cancelled', 'expired') AND resolved_at IS NOT NULL AND num_nonnulls(amount, amount_candidates, record_date, date_on_receipt, main_category_id, main_defaulted, sub_category_id, account_id, account_defaulted, merchant, note, invoice_number) = 0 AND (record_id IS NULL OR status = 'confirmed'))");
+
+                            t.HasCheckConstraint("ck_receipt_draft_txn_type", "txn_type = 1");
+                        });
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.ReceiptPhotoUsage", b =>
+                {
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateOnly>("UsageDate")
+                        .HasColumnType("date")
+                        .HasColumnName("usage_date");
+
+                    b.Property<int>("Asked")
+                        .HasColumnType("integer")
+                        .HasColumnName("asked");
+
+                    b.Property<int>("Cancelled")
+                        .HasColumnType("integer")
+                        .HasColumnName("cancelled");
+
+                    b.Property<int>("Cards")
+                        .HasColumnType("integer")
+                        .HasColumnName("cards");
+
+                    b.Property<int>("Confirmed")
+                        .HasColumnType("integer")
+                        .HasColumnName("confirmed");
+
+                    b.Property<int>("Edited")
+                        .HasColumnType("integer")
+                        .HasColumnName("edited");
+
+                    b.Property<int>("Failed")
+                        .HasColumnType("integer")
+                        .HasColumnName("failed");
+
+                    b.Property<long>("InputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("input_tokens");
+
+                    b.Property<long>("OutputTokens")
+                        .HasColumnType("bigint")
+                        .HasColumnName("output_tokens");
+
+                    b.Property<int>("Photos")
+                        .HasColumnType("integer")
+                        .HasColumnName("photos");
+
+                    b.Property<int>("QrMismatch")
+                        .HasColumnType("integer")
+                        .HasColumnName("qr_mismatch");
+
+                    b.Property<int>("QrUsed")
+                        .HasColumnType("integer")
+                        .HasColumnName("qr_used");
+
+                    b.Property<int>("Rejected")
+                        .HasColumnType("integer")
+                        .HasColumnName("rejected");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("UserId", "UsageDate")
+                        .HasName("receipt_photo_usage_pkey");
+
+                    b.HasIndex("UsageDate")
+                        .HasDatabaseName("ix_receipt_usage_date");
+
+                    b.ToTable("receipt_photo_usage", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_receipt_usage_nonneg", "LEAST(photos, cards, asked, rejected, failed, edited, confirmed, cancelled, qr_used, qr_mismatch) >= 0 AND input_tokens >= 0 AND output_tokens >= 0");
+                        });
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.RecurringOccurrence", b =>
@@ -1136,6 +1390,53 @@ namespace AllMoneyBack.Infrastructure.Migrations
                         .HasForeignKey("UpdatedBy")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_txn_main_category_updated_by");
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.ReceiptDraft", b =>
+                {
+                    b.HasOne("AllMoneyBack.Core.Domain.LedgerRecord", null)
+                        .WithOne()
+                        .HasForeignKey("AllMoneyBack.Core.Domain.ReceiptDraft", "RecordId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_receipt_draft_record");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_receipt_draft_user");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.FundAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_receipt_draft_account");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.MainCategory", null)
+                        .WithMany()
+                        .HasForeignKey("MainCategoryId", "TxnType")
+                        .HasPrincipalKey("Id", "TxnType")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_receipt_draft_main_category");
+
+                    b.HasOne("AllMoneyBack.Core.Domain.SubCategory", null)
+                        .WithMany()
+                        .HasForeignKey("SubCategoryId", "MainCategoryId")
+                        .HasPrincipalKey("Id", "MainCategoryId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_receipt_draft_sub_category");
+                });
+
+            modelBuilder.Entity("AllMoneyBack.Core.Domain.ReceiptPhotoUsage", b =>
+                {
+                    b.HasOne("AllMoneyBack.Core.Domain.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_receipt_usage_user");
                 });
 
             modelBuilder.Entity("AllMoneyBack.Core.Domain.RecurringOccurrence", b =>

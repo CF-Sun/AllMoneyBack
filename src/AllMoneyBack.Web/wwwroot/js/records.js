@@ -120,7 +120,16 @@
     if (source === "line") return " · LINE";
     if (source === "web_chat") return " · 對話";
     if (source === "recurring") return ` · <span class="inline-flex items-center gap-0.5 align-middle">${AMBIcon("arrow-path", "h-3 w-3")}固定</span>`;
+    // [新增] V008：LINE 照片（US-64，D116）
+    if (source === "line_photo") return ` · <span class="inline-flex items-center gap-0.5 align-middle">${AMBIcon("camera", "h-3 w-3")}LINE 照片</span>`;
     return "";
+  }
+
+  // [新增] V008：詳情的照片來源與發票號碼（發票號碼只有本人的紀錄才有值，D117）
+  function photoNoteHtml(item) {
+    if (!item || item.source !== "line_photo") return "";
+    const inv = item.invoiceNumber ? `<span class="block">發票號碼 ${esc(item.invoiceNumber)}</span>` : "";
+    return `<p class="mt-2 flex items-start gap-1.5 text-sm text-gray-500">${AMBIcon("camera", "mt-0.5 h-4 w-4 shrink-0 text-gray-400")}<span><span class="block">LINE 照片記帳</span>${inv}</span></p>`;
   }
 
   // [新增] V007：本人詳情的固定收支說明（L2、Q3）；別人的紀錄不顯示（L3）
@@ -391,7 +400,8 @@
             <select name="accountId" ${lock} class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none">${accountOptions()}</select></div>
           <div><label class="mb-1 block text-sm font-medium text-gray-600">備註</label>
             <input type="text" name="note" maxlength="200" value="${esc(f.note)}" placeholder="如：午餐、電費" ${dis}
-              class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" /></div>
+              class="w-full h-12 rounded-xl border border-gray-300 bg-surface px-3 text-base focus:border-green-500 focus:outline-none" />
+            ${photoNoteHtml(rec)}</div>
         </div>
         <p class="form-error mt-3 hidden text-sm text-red-600"></p>
         <div class="mt-6 flex gap-3">

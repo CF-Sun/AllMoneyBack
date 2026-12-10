@@ -21,8 +21,9 @@ public class JobsController(JobRunner runner, IServiceProvider services, ILogger
             "backup" => async c => await services.GetRequiredService<BackupJob>().RunAsync(c),
             "purge-trash" => async c =>
             {
-                var (records, transfers, events) = await services.GetRequiredService<RecordService>().PurgeAllAsync(c);
-                return $"purged {records} records, {transfers} transfers, {events} webhook events";
+                // [調整] V008：多清過期的確認卡片與 400 天前的照片用量（SA 收據照片 4.8）
+                var r = await services.GetRequiredService<RecordService>().PurgeEverythingAsync(c);
+                return $"purged {r.Records} records, {r.Transfers} transfers, {r.WebhookEvents} webhook events, {r.ReceiptDrafts} receipt drafts";
             },
             "push-daily" => async c => await services.GetRequiredService<PushJobs>().DailyAsync(c),
             "push-monthly" => async c => await services.GetRequiredService<PushJobs>().MonthlyAsync(c),
