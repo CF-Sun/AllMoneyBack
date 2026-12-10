@@ -1,6 +1,6 @@
 # SA 規格交付文件：LINE 傳收據照片 AI 辨識記帳（US-56～US-64）
 
-- 版本：v1.0 草稿（2026-12-10）。0.2 節 Q1～Q3 待 CfSun 確認；確認前 Dev 可先做 Q1～Q3 以外的部分
+- 版本：v1.0 定稿（2026-12-10）。0.2 節 Q1～Q3 已由 CfSun 於 2026-12-10 確認，三題都照 SA 建議
 - 依據：PM 清單 [`prd/AllMoneyBack-收據照片記帳PM需求交付清單.md`](../prd/AllMoneyBack-收據照片記帳PM需求交付清單.md)（PR #32，US-56～US-64，Q1～Q3 與假設 A1～A8 由 CfSun 2026-12-10 決定）、[`AllMoneyBack-固定收支SA規格書.md`](AllMoneyBack-固定收支SA規格書.md)（V007，以下稱「固定收支規格」）、[`AllMoneyBack-隱私權政策與刪除帳號SA規格書.md`](AllMoneyBack-隱私權政策與刪除帳號SA規格書.md)（V005，以下稱「刪除帳號規格」）、[`AllMoneyBack-改版SA規格書.md`](AllMoneyBack-改版SA規格書.md)（LINE Webhook、對話記帳、限流），現行原始碼 main `237a070`
 - 技術基準：沿用現行系統，ASP.NET Core MVC（.NET 10）＋ **PostgreSQL 16**（Cloud SQL）＋ EF Core 10，Cloud Run 1 vCPU／512 MiB、最多 2 個執行個體。DDL 用 PostgreSQL 寫，不是 MSSQL
 - 驗證：3.3、3.4 的 SQL 已在 PostgreSQL 16.15 上，以 `dotnet ef migrations script` 產生的 V001～V007 實際 DDL 加測試資料跑過：套用 → 資料庫擋下 20 種不合法資料（錯誤來源、發票號碼格式、手續費／固定收支紀錄帶發票、同一張照片兩張卡片、別人的帳戶、收入主分類、子分類不屬於主分類、卡片形式不是支出、待確認沒有金額、候選金額少於 2 個、反問金額時又有金額、已確認還留著內容、已取消卻連到紀錄、修改超過 50 次、金額 0、LINE 訊息 id 非數字、過期時間早於建立時間、用量負數、同人同日兩列…）→ **三個連線同時按同一張卡片的「確認記帳」只記 1 筆**，另外兩個回「已記過」→ 卡片開著時帳戶、子分類、主分類被刪除，該欄變 NULL、卡片仍有效；卡片指到的紀錄被清出垃圾桶也不擋 → **40 個連線同時搶每日額度（上限 30），剛好 30 個成功** → `amb_delete_user` 刪除有卡片、用量、照片紀錄的使用者後殘留 0 筆 → 回復後紀錄與轉帳筆數金額不變、`line_photo` 改回 `line`、`zz_v008_*` 留存正確、V007 版刪除帳號函式可用 → 再套用 → 再回復 → 空資料庫通過 → 多一張未歸類外鍵的表時整批回滾、沒有留下任何異動
@@ -28,11 +28,11 @@
 | 資料表異動 | Migration **V008_ReceiptPhoto**：紀錄的來源檢查加 `line_photo`、加 `invoice_number`；新增 `receipt_draft`、`receipt_photo_usage`；更新 `amb_delete_user`。不改任何既有資料，驗證不符整批回滾。固定收支規格 D86 原訂的「V008 刪舊備份表」順延為 **V009** | 全部 |
 | 費用 | 預設模型每張約 **新台幣 0.03～0.07 元**，遠低於 0.5 元上限（7.2）。用目前的 Haiku 4.5 約 0.17 元；Sonnet 5.5 約 0.6 元，超過上限 | 62、成功標準 4 |
 
-### 0.2 待 CfSun 確認（Q1～Q3，SA 建議已寫進規格，選另一個時改的地方寫在最後一欄）
+### 0.2 CfSun 已確認（Q1～Q3，2026-12-10 三題都照 SA 建議，規格內容不變）
 
-| 題號 | 問題 | 為什麼要問 | SA 建議 |
+| 題號 | 問題 | 為什麼要問 | 結論（CfSun 2026-12-10 同意 SA 建議） |
 |---|---|---|---|
-| Q1 | 照片處理太久、回覆權杖已失效（LINE 官方只說「約 1 分鐘、不保證」）時，要不要改用**主動推播**把卡片送出去？ | 主動推播會計入官方帳號每月免費訊息則數，用完要付費或送不出去。PM 提到 2026 年 11 月方案有調整，SA 查不到可信的最新額度，要請 CfSun 到 LINE Official Account Manager「方案」頁確認目前方案與本月剩餘則數 | **要推播**（設定 `ReceiptPhoto__PushFallback=true`）。依 7.1 的時間預算，正常情況每張 5～10 秒就回完，只有 Claude 或 LINE 很慢時才會用到推播，一個月預期個位數則。若不推播，卡片照樣建立，使用者下次打字時 Claude 會提到「你還有一張卡片沒確認」，但當下看不到結果，體驗較差。選「不推播」只要把設定改成 `false` |
+| Q1 | 照片處理太久、回覆權杖已失效（LINE 官方只說「約 1 分鐘、不保證」）時，要不要改用**主動推播**把卡片送出去？ | 主動推播會計入官方帳號每月免費訊息則數，用完要付費或送不出去。PM 提到 2026 年 11 月方案有調整，SA 查不到可信的最新額度。上線前營運者仍要到 LINE Official Account Manager「方案」頁看一下目前方案與本月剩餘則數 | **要推播**（設定 `ReceiptPhoto__PushFallback=true`）。依 7.1 的時間預算，正常情況每張 5～10 秒就回完，只有 Claude 或 LINE 很慢時才會用到推播，一個月預期個位數則。若不推播，卡片照樣建立，使用者下次打字時 Claude 會提到「你還有一張卡片沒確認」，但當下看不到結果，體驗較差。選「不推播」只要把設定改成 `false` |
 | Q2 | 隱私權政策改版後，「生效日」要不要一起更新？ | 政策第 11 點寫「內容有重大變更時會一併更新生效日」。這次新增「照片送 Anthropic 判讀」，SA 認為屬於重大變更，但這是營運者的法律判斷 | **要更新**：上線當天把 `App__Operator__PolicyEffectiveDate` 改成上線日，`PolicyController.LastUpdated` 也改成上線日。選「不更新」只改 `LastUpdated` |
 | Q3 | 每日上限用「環境變數」調整可以嗎？ | PM US-62-3 要求「不需改程式重新部署」。環境變數改值時 Cloud Run 會自動建新修訂版本（約 1 分鐘、不需重新建置映像、不經過 CI/CD），但不是在網站上按一下 | **用環境變數**：`gcloud run services update allmoneyback --region=asia-east1 --update-env-vars=ReceiptPhoto__DailyLimit=50`，或在 Cloud Run 主控台「編輯並部署新的修訂版本」→「變數與密鑰」修改。理由：一年可能只改一兩次，為此做一個管理頁不划算。選「網站上改」要另開需求（管理員設定頁＋全站設定表） |
 
@@ -44,7 +44,7 @@ PM 清單第 6 節「待 SA 確認」的回覆：
 | 模型與成本 | 照片判讀另設 `ReceiptPhoto__Model`，預設 **`claude-haiku-5-5`**（高解析度影像、每百萬 Token 輸入 US$0.10／輸出 US$0.50），effort `low`。文字對話記帳維持 `Anthropic__Model=claude-haiku-4-5`，不在本次調整（PM 盤點 O1 另案）。最後用哪個模型由 QA 用成功標準 1、2 的測試集決定：候選依序為 Haiku 5.5 effort `low` → Haiku 5.5 effort `medium` → Haiku 4.5，取**最便宜且同時達到成功標準 1～3** 的那個。Sonnet 5.5 每張約 NT$0.6，超過成功標準 4，不列候選。估算見 7.2 | D113、7.2 |
 | 照片前處理 | 依模型的影像上限縮圖：Haiku 5.5 長邊 2,576 px、最多 4,784 個影像 Token；Haiku 4.5 為 1,568 px、1,568 Token（設定值）。縮圖後短邊不到 600 px 的長條收據切成 2～3 段（每段重疊 8%），同一則訊息依序附上，避免字被縮到看不清 | D126、5.1 |
 | 取得照片 | 收到事件立刻下載（`api-data.line.me/v2/bot/message/{id}/content`），上限 10 MB、逾時 10 秒。`contentProvider.type` 不是 `line`（外部網址）**一律不下載**，回「請直接從手機相簿傳照片」，避免伺服器去抓任意網址（SSRF）。LINE 回 404／410 表示照片已被清掉，請使用者重傳 | D126、4.6 |
-| 回覆時限 | 同步處理＋reply。每張照片的時間預算見 7.1（目標 90% 在 15 秒內、上限約 45 秒）。回覆失敗時依 Q1 推播。主動推播的額度 SA 無法查證，列 Q1 | D112、Q1 |
+| 回覆時限 | 同步處理＋reply。每張照片的時間預算見 7.1（目標 90% 在 15 秒內、上限約 45 秒）。回覆失敗時依 Q1 推播。Q1 已確認要推播；推播額度上線前請營運者在 LINE Official Account Manager 查看 | D112、Q1 |
 | 多張照片 | 每張照片是獨立事件，可能在同一個 Webhook 請求或分開的請求、順序不保證。同一請求裡連續的照片事件平行處理（3 張），每個執行個體同時最多處理 4 張（記憶體約 40 MB／張，4 張約 160 MB，512 MiB 足夠）。**10 張上限合理**（LINE 一次最多選 20 張；10 張平行處理約 20～30 秒）。`imageSet.index` > 10 的不處理、不計張數，只有第 11 張回一次提示 | D125、2.7 |
 | 對話上下文 | 照片不進 `chat_message`。判讀後寫一輪「（傳了一張單據照片）」＋辨識摘要；按確認後寫一輪「（按了確認記帳）」＋「已記一筆…（紀錄 id）」，讓「剛剛那一筆」找得到。開著的卡片每輪列在系統提示詞裡 | D122、4.5 |
 | 發票號碼 | **新增欄位** `ledger_record.invoice_number`（不放備註：備註會被使用者改掉，也不能建索引比對）。部分索引 `(owner_user_id, invoice_number) WHERE invoice_number IS NOT NULL AND deleted_at IS NULL`，重複檢查只查本人、不含垃圾桶。發票號碼只有本人看得到 | D117、D134 |
@@ -1443,7 +1443,7 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 | 稽核日誌 | D132：照片記帳的新增不寫 `audit_log`（與現行一致）；修改、刪除照常寫（來源 BOT）。卡片的生命週期由 `receipt_photo_usage` 計數與 4.10 的 log 追查。Migration 寫 RECEIPT_INSTALL／ROLLBACK |
 | 資安 | **授權**：卡片一律 `id AND user_id = 本人`；按鈕資料只有 id 與版本，竄改成別人的 id 會查不到；版本竄改只會得到「已更新」。**SSRF**：只從 `api-data.line.me` 下載，`contentProvider.type = external` 一律不抓，`messageId` 只允許數字。**資源耗盡**：10 MB 下載上限、5,000 萬像素上限、每日與每分鐘限流、平行上限、30 秒 Claude 逾時。**Prompt injection**：單據文字當資料（提示詞第 7 點）、無工具、固定 JSON、程式驗證、使用者確認；判讀用的提示詞只含本人的分類與帳戶名稱，不含其他人的資料。**SQL**：全部參數化（EF LINQ 或 `FormattableString` 插值），計數與鎖定語句也一樣；V008 為靜態 SQL。**輸出**：Flex 卡片的文字都是純文字欄位（LINE 不解譯 HTML）；網站顯示發票號碼、來源經 `esc()`。**個資**：照片不落地（2.8）；送 Anthropic 前去除 EXIF（含 GPS）；QR 的隨機碼、統編不保存；log 不含內容；發票號碼只給本人看 |
 | 隱私權政策 | 第 10 節文字與功能同版上線（US-63-2），QA 必驗 |
-| 部署 | 1) 確認 Q1～Q3。2) Cloud SQL 隨選備份＋3.5「部署前」查詢。3) 合併後 CI/CD 部署（V008 隨啟動套用，秒級，不需離峰）；需要非預設值時先在 Cloud Run 設好 `ReceiptPhoto__*` 環境變數。4) 3.5「部署後」查詢。5) 依 Q2 更新 `App__Operator__PolicyEffectiveDate`。6) 用自己的帳號傳一張電子發票、一張收銀明細、一張風景照做煙霧測試。CI/CD 腳本、Cloud Scheduler **不需修改**。Anthropic API Key 要能使用 `claude-haiku-5-5`（同一把 Key，Console 確認組織有權限） |
+| 部署 | 1) Q1～Q3 已確認（照建議：推播、更新生效日、上限用環境變數）。2) Cloud SQL 隨選備份＋3.5「部署前」查詢。3) 合併後 CI/CD 部署（V008 隨啟動套用，秒級，不需離峰）；需要非預設值時先在 Cloud Run 設好 `ReceiptPhoto__*` 環境變數。4) 3.5「部署後」查詢。5) 依 Q2 更新 `App__Operator__PolicyEffectiveDate`。6) 用自己的帳號傳一張電子發票、一張收銀明細、一張風景照做煙霧測試。CI/CD 腳本、Cloud Scheduler **不需修改**。Anthropic API Key 要能使用 `claude-haiku-5-5`（同一把 Key，Console 確認組織有權限） |
 | 可觀測性 | 4.10 的 log；Cloud Logging 建一個以 `ReceiptPhoto` 為條件的記錄檢視。`failed` 一天超過 5 張或 `qr_mismatch / qr_used` 超過 10% 時，CfSun 查 log |
 | 成本 | 7.2。Cloud Run、Cloud SQL 用量增加可忽略；LINE reply 不計則數，push 依 Q1 |
 
