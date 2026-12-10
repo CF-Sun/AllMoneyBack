@@ -19,15 +19,44 @@ namespace AllMoneyBack.Web.Tests;
 public class FakeLine : ILineMessaging
 {
     public List<(string Token, IReadOnlyList<JsonObject> Messages)> Replies { get; } = [];
+
+    /// <summary>[新增] V008：推播（reply 失敗時的備援）、處理中動畫、照片內容</summary>
+    public List<(string To, IReadOnlyList<JsonObject> Messages)> Pushes { get; } = [];
+    public List<string> Loadings { get; } = [];
+    public List<string> Downloads { get; } = [];
+    public Dictionary<string, byte[]> Contents { get; } = [];
+    public bool FailReply { get; set; }
     public bool IsConfigured => true;
 
-    public Task ReplyAsync(string replyToken, IReadOnlyList<JsonObject> messages, CancellationToken ct = default)
+    public Task<bool> ReplyAsync(string replyToken, IReadOnlyList<JsonObject> messages, CancellationToken ct = default)
     {
         lock (Replies) Replies.Add((replyToken, messages));
-        return Task.CompletedTask;
+        return Task.FromResult(!FailReply);
     }
 
     public Task<bool> PushTextAsync(string to, string text, CancellationToken ct = default) => Task.FromResult(true);
+
+    public Task<bool> PushAsync(string to, IReadOnlyList<JsonObject> messages, CancellationToken ct = default)
+    {
+        lock (Pushes) Pushes.Add((to, messages));
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> StartLoadingAsync(string userId, int seconds, CancellationToken ct = default)
+    {
+        lock (Loadings) Loadings.Add(userId);
+        return Task.FromResult(true);
+    }
+
+    public Task<LineContent> GetContentAsync(string messageId, long maxBytes, CancellationToken ct = default)
+    {
+        lock (Downloads) Downloads.Add(messageId);
+        lock (Contents)
+        {
+            if (!Contents.TryGetValue(messageId, out var data)) return Task.FromResult(new LineContent(ContentStatus.Gone));
+            return Task.FromResult(data.Length > maxBytes ? new LineContent(ContentStatus.TooLarge) : new LineContent(ContentStatus.Ok, data, "image/jpeg"));
+        }
+    }
 }
 
 public class EchoClaude : IClaudeClient

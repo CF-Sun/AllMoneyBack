@@ -104,6 +104,77 @@ public static class FlexBuilder
         };
     }
 
+    /// <summary>
+    /// [新增] V008 確認卡片（SA 收據照片 4.3）：標題琥珀色「請確認這筆記帳（尚未記帳）」；重複發票時紅色警示、按鈕改「仍要記帳」。
+    /// 按鈕為 postback（D128），卡片與回覆不出現卡片 id。
+    /// </summary>
+    public static JsonObject ReceiptCard(Receipts.ReceiptCardView v)
+    {
+        var amountText = "-" + Money(v.Amount);
+        var body = new JsonArray
+        {
+            new JsonObject { ["type"] = "text", ["text"] = "請確認這筆記帳（尚未記帳）", ["weight"] = "bold", ["size"] = "sm", ["color"] = "#d97706" },
+            new JsonObject { ["type"] = "text", ["text"] = amountText, ["weight"] = "bold", ["size"] = "xxl", ["color"] = "#111827" },
+        };
+        if (v.DuplicateWarning is { } warn)
+            body.Add(new JsonObject { ["type"] = "text", ["text"] = warn, ["weight"] = "bold", ["size"] = "sm", ["color"] = "#dc2626", ["wrap"] = true });
+
+        var rows = new JsonArray
+        {
+            Row("日期", v.DateOnReceipt ? v.Date : $"{v.Date}（單據上看不到日期，先記今天）"),
+        };
+        if (!string.IsNullOrEmpty(v.Note)) rows.Add(Row("備註", v.Note));
+        rows.Add(Row("主分類", v.MainDefaulted ? $"{v.MainName}（判斷不出，可告訴我改成別的）" : v.MainName));
+        if (v.SubName is not null) rows.Add(Row("子分類", v.SubName));
+        rows.Add(Row("帳戶", v.AccountDefaulted ? $"{v.AccountName}（預設）" : v.AccountName));
+        if (v.InvoiceNumber is not null) rows.Add(Row("發票", v.InvoiceNumber));
+        body.Add(new JsonObject { ["type"] = "box", ["layout"] = "vertical", ["spacing"] = "xs", ["margin"] = "md", ["contents"] = rows });
+        body.Add(new JsonObject
+        {
+            ["type"] = "text", ["text"] = "內容不對？直接打字告訴我，例如「金額是 350」「改成交通」", ["size"] = "xs", ["color"] = "#9ca3af", ["wrap"] = true, ["margin"] = "md",
+        });
+
+        var dup = v.DuplicateWarning is not null;
+        var confirmLabel = dup ? "仍要記帳" : "確認記帳";
+        var action = dup ? Receipts.ReceiptPostback.Force : Receipts.ReceiptPostback.Confirm;
+        var alt = $"請確認：{v.Merchant ?? v.Note} {Money(v.Amount)}（尚未記帳）";
+        return new JsonObject
+        {
+            ["type"] = "flex",
+            ["altText"] = alt.Length > 400 ? alt[..400] : alt,
+            ["contents"] = new JsonObject
+            {
+                ["type"] = "bubble",
+                ["size"] = "kilo",
+                ["body"] = new JsonObject { ["type"] = "box", ["layout"] = "vertical", ["spacing"] = "sm", ["contents"] = body },
+                ["footer"] = new JsonObject
+                {
+                    ["type"] = "box",
+                    ["layout"] = "horizontal",
+                    ["spacing"] = "sm",
+                    ["contents"] = new JsonArray
+                    {
+                        PostbackButton(confirmLabel, Receipts.ReceiptPostback.Data(action, v.DraftId, v.Revision), "primary", "#16a34a"),
+                        PostbackButton("取消", Receipts.ReceiptPostback.Data(Receipts.ReceiptPostback.Cancel, v.DraftId, v.Revision), "secondary", null),
+                    },
+                },
+            },
+        };
+    }
+
+    private static JsonObject PostbackButton(string label, string data, string style, string? color)
+    {
+        var b = new JsonObject
+        {
+            ["type"] = "button",
+            ["style"] = style,
+            ["height"] = "sm",
+            ["action"] = new JsonObject { ["type"] = "postback", ["label"] = label, ["data"] = data, ["displayText"] = label },
+        };
+        if (color is not null) b["color"] = color;
+        return b;
+    }
+
     private static JsonObject Button(string label, string text) => new()
     {
         ["type"] = "button",

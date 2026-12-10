@@ -80,6 +80,7 @@ public class UserDeletionTests : QaBase
         {
             "account_transfer.user_id=a", // [新增] V006（D84）
             "recurring_rule.user_id=a", // [新增] V007（D106）
+            "receipt_draft.user_id=a", "receipt_photo_usage.user_id=a", // [新增] V008（SA 收據照片 3.3 第 4 段）
             "app_user.status_changed_by=n", "audit_log.actor_user_id=n", "budget_alert.user_id=a", "chat_message.user_id=a",
             "fund_account.user_id=a", "ledger_record.owner_user_id=a", "txn_main_category.created_by=n", "txn_main_category.updated_by=n",
             "txn_sub_category.created_by=n", "txn_sub_category.updated_by=n", "user_setting.user_id=a",

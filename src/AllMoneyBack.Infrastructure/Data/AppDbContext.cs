@@ -18,6 +18,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<AccountTransfer> Transfers => Set<AccountTransfer>();
     public DbSet<RecurringRule> RecurringRules => Set<RecurringRule>(); // [新增] V007
     public DbSet<RecurringOccurrence> RecurringOccurrences => Set<RecurringOccurrence>(); // [新增] V007
+    public DbSet<ReceiptDraft> ReceiptDrafts => Set<ReceiptDraft>(); // [新增] V008
+    public DbSet<ReceiptPhotoUsage> ReceiptPhotoUsages => Set<ReceiptPhotoUsage>(); // [新增] V008
     public DbSet<UserSetting> UserSettings => Set<UserSetting>();
     public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
@@ -27,6 +29,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     public void ClearTracker() => ChangeTracker.Clear();
+
+    /// <summary>[新增] V008 ck_receipt_draft_state（SA 3.3 原文）</summary>
+    private const string ReceiptDraftStateCheck =
+        "(status IN ('pending', 'ask_paid') AND amount IS NOT NULL AND amount_candidates IS NULL "
+        + "AND num_nulls(record_date, date_on_receipt, main_defaulted, account_defaulted) = 0 AND resolved_at IS NULL AND record_id IS NULL) "
+        + "OR (status = 'ask_amount' AND amount IS NULL AND jsonb_typeof(amount_candidates) = 'array' "
+        + "AND jsonb_array_length(amount_candidates) BETWEEN 2 AND 5 "
+        + "AND num_nulls(record_date, date_on_receipt, main_defaulted, account_defaulted) = 0 AND resolved_at IS NULL AND record_id IS NULL) "
+        + "OR (status IN ('confirmed', 'cancelled', 'expired') AND resolved_at IS NOT NULL "
+        + "AND num_nonnulls(amount, amount_candidates, record_date, date_on_receipt, main_category_id, main_defaulted, "
+        + "sub_category_id, account_id, account_defaulted, merchant, note, invoice_number) = 0 "
+        + "AND (record_id IS NULL OR status = 'confirmed'))";
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -163,7 +177,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             {
                 t.HasCheckConstraint("ck_record_transfer_fee_expense", "transfer_id IS NULL OR txn_type = 1"); // [新增] V006
                 // [調整] V007：原 V001 欄位層級的 ledger_record_source_check 改名並加 recurring（3.3）
-                t.HasCheckConstraint("ck_record_source", "source IN ('line', 'web_chat', 'web_form', 'recurring')");
+                // [調整] V008：來源加 line_photo（D116）
+                t.HasCheckConstraint("ck_record_source", "source IN ('line', 'web_chat', 'web_form', 'recurring', 'line_photo')");
+                // [新增] V008：發票號碼格式，且轉帳手續費、固定收支產生的紀錄不能有（D117）
+                t.HasCheckConstraint("ck_record_invoice_number",
+                    "invoice_number IS NULL OR (invoice_number ~ '^[A-Z]{2}[0-9]{8}$' AND transfer_id IS NULL AND recurring_id IS NULL)");
                 t.HasCheckConstraint("ck_record_recurring_source", "recurring_id IS NULL OR source = 'recurring'"); // [新增] V007
                 t.HasCheckConstraint("ck_record_recurring_not_fee", "recurring_id IS NULL OR transfer_id IS NULL"); // [新增] V007
             });
@@ -210,6 +228,91 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasOne<RecurringRule>().WithMany().HasForeignKey(x => new { x.RecurringId, x.OwnerUserId })
                 .HasPrincipalKey(r => new { r.Id, r.UserId }).HasConstraintName("fk_record_recurring").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
             e.HasIndex(x => new { x.RecurringId, x.OwnerUserId }).HasDatabaseName("ix_record_recurring").HasFilter("recurring_id IS NOT NULL");
+            // [新增] V008：發票號碼；重複發票只查本人、不含垃圾桶（D134）
+            e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number").HasMaxLength(10);
+            e.HasIndex(x => new { x.OwnerUserId, x.InvoiceNumber }).HasDatabaseName("ix_record_owner_invoice")
+                .HasFilter("invoice_number IS NOT NULL AND deleted_at IS NULL");
+        });
+
+        // [新增] V008：確認卡片（SA 收據照片 3.2、3.3）。CHECK 與 Migration 的 SQL 原文相同；
+        // 分類、帳戶外鍵的 ON DELETE SET NULL (欄位) 由 SQL 決定，EF 端設 NoAction（SA 3.3 注意事項）
+        b.Entity<ReceiptDraft>(e =>
+        {
+            e.ToTable("receipt_draft", t =>
+            {
+                t.HasCheckConstraint("ck_receipt_draft_txn_type", "txn_type = 1");
+                t.HasCheckConstraint("ck_receipt_draft_revision", "revision BETWEEN 1 AND 50");
+                t.HasCheckConstraint("ck_receipt_draft_amount", "amount BETWEEN 1 AND 99999999");
+                t.HasCheckConstraint("ck_receipt_draft_invoice", "invoice_number ~ '^[A-Z]{2}[0-9]{8}$'");
+                t.HasCheckConstraint("ck_receipt_draft_message_id", "line_message_id ~ '^[0-9]{1,32}$'");
+                t.HasCheckConstraint("ck_receipt_draft_expires", "expires_at > created_at");
+                t.HasCheckConstraint("ck_receipt_draft_state", ReceiptDraftStateCheck);
+            });
+            e.HasKey(x => x.Id).HasName("receipt_draft_pkey");
+            e.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.LineMessageId).HasColumnName("line_message_id").HasMaxLength(32).IsRequired();
+            e.Property(x => x.Status).HasColumnName("status").HasMaxLength(10).IsRequired().HasDefaultValue(ReceiptDraftStatus.Pending);
+            e.Property(x => x.Revision).HasColumnName("revision").HasDefaultValue((short)1);
+            e.Property(x => x.Amount).HasColumnName("amount");
+            e.Property(x => x.AmountCandidates).HasColumnName("amount_candidates").HasColumnType("jsonb");
+            e.Property(x => x.RecordDate).HasColumnName("record_date");
+            e.Property(x => x.DateOnReceipt).HasColumnName("date_on_receipt");
+            e.Property(x => x.TxnType).HasColumnName("txn_type").HasDefaultValue(TxnType.Expense);
+            e.Property(x => x.MainCategoryId).HasColumnName("main_category_id");
+            e.Property(x => x.MainDefaulted).HasColumnName("main_defaulted");
+            e.Property(x => x.SubCategoryId).HasColumnName("sub_category_id");
+            e.Property(x => x.AccountId).HasColumnName("account_id");
+            e.Property(x => x.AccountDefaulted).HasColumnName("account_defaulted");
+            e.Property(x => x.Merchant).HasColumnName("merchant").HasMaxLength(50);
+            e.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
+            e.Property(x => x.InvoiceNumber).HasColumnName("invoice_number").HasMaxLength(10);
+            e.Property(x => x.FromQr).HasColumnName("from_qr").HasDefaultValue(false);
+            e.Property(x => x.RecordId).HasColumnName("record_id");
+            e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            e.Property(x => x.ResolvedAt).HasColumnName("resolved_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).HasConstraintName("fk_receipt_draft_user").OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<MainCategory>().WithMany().HasForeignKey(x => new { x.MainCategoryId, x.TxnType })
+                .HasPrincipalKey(m => new { m.Id, m.TxnType }).HasConstraintName("fk_receipt_draft_main_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<SubCategory>().WithMany().HasForeignKey(x => new { x.SubCategoryId, x.MainCategoryId })
+                .HasPrincipalKey(s => new { s.Id, s.MainCategoryId }).HasConstraintName("fk_receipt_draft_sub_category").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<FundAccount>().WithMany().HasForeignKey(x => new { x.AccountId, x.UserId })
+                .HasPrincipalKey(a => new { a.Id, a.UserId }).HasConstraintName("fk_receipt_draft_account").IsRequired(false).OnDelete(DeleteBehavior.NoAction);
+            e.HasOne<LedgerRecord>().WithOne().HasForeignKey<ReceiptDraft>(x => x.RecordId).HasConstraintName("fk_receipt_draft_record").IsRequired(false).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => new { x.UserId, x.LineMessageId }).IsUnique().HasDatabaseName("ux_receipt_draft_message");
+            e.HasIndex(x => x.RecordId).IsUnique().HasDatabaseName("ux_receipt_draft_record");
+            e.HasIndex(x => new { x.UserId, x.CreatedAt }).HasDatabaseName("ix_receipt_draft_user_open").HasFilter("status IN ('pending', 'ask_amount', 'ask_paid')");
+            e.HasIndex(x => x.ExpiresAt).HasDatabaseName("ix_receipt_draft_expires");
+            e.HasIndex(x => new { x.MainCategoryId, x.TxnType }).HasDatabaseName("ix_receipt_draft_main").HasFilter("main_category_id IS NOT NULL");
+            e.HasIndex(x => new { x.SubCategoryId, x.MainCategoryId }).HasDatabaseName("ix_receipt_draft_sub").HasFilter("sub_category_id IS NOT NULL");
+            e.HasIndex(x => new { x.AccountId, x.UserId }).HasDatabaseName("ix_receipt_draft_account").HasFilter("account_id IS NOT NULL");
+        });
+
+        // [新增] V008：每人每天的照片用量（D123、D124）
+        b.Entity<ReceiptPhotoUsage>(e =>
+        {
+            e.ToTable("receipt_photo_usage", t => t.HasCheckConstraint("ck_receipt_usage_nonneg",
+                "LEAST(photos, cards, asked, rejected, failed, edited, confirmed, cancelled, qr_used, qr_mismatch) >= 0 AND input_tokens >= 0 AND output_tokens >= 0"));
+            e.HasKey(x => new { x.UserId, x.UsageDate }).HasName("receipt_photo_usage_pkey");
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.UsageDate).HasColumnName("usage_date");
+            e.Property(x => x.Photos).HasColumnName("photos");
+            e.Property(x => x.Cards).HasColumnName("cards");
+            e.Property(x => x.Asked).HasColumnName("asked");
+            e.Property(x => x.Rejected).HasColumnName("rejected");
+            e.Property(x => x.Failed).HasColumnName("failed");
+            e.Property(x => x.Edited).HasColumnName("edited");
+            e.Property(x => x.Confirmed).HasColumnName("confirmed");
+            e.Property(x => x.Cancelled).HasColumnName("cancelled");
+            e.Property(x => x.QrUsed).HasColumnName("qr_used");
+            e.Property(x => x.QrMismatch).HasColumnName("qr_mismatch");
+            e.Property(x => x.InputTokens).HasColumnName("input_tokens");
+            e.Property(x => x.OutputTokens).HasColumnName("output_tokens");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).HasConstraintName("fk_receipt_usage_user").OnDelete(DeleteBehavior.NoAction);
+            e.HasIndex(x => x.UsageDate).HasDatabaseName("ix_receipt_usage_date");
         });
 
         // [新增] V007：固定收支設定（SA 固定收支 3.2、3.3）。CHECK 與 Migration 的 SQL 原文相同

@@ -18,6 +18,7 @@ public static class AuditSources
     public static string FromRecordSource(string source) => source switch
     {
         RecordSources.Line => Bot,
+        RecordSources.LinePhoto => Bot, // [新增] V008（D116）
         RecordSources.WebChat => Chat,
         RecordSources.Recurring => Job, // [新增] V007：固定收支自動產生由排程或立即產生寫入（D104）
         _ => Web,

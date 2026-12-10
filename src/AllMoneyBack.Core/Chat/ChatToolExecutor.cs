@@ -7,7 +7,11 @@ using AllMoneyBack.Core.Time;
 
 namespace AllMoneyBack.Core.Chat;
 
-public record ToolResult(string Content, bool IsError, RecordDto? Added = null, TransferDto? AddedTransfer = null);
+public record ToolResult(string Content, bool IsError, RecordDto? Added = null, TransferDto? AddedTransfer = null)
+{
+    /// <summary>[新增] V008：update_receipt_draft 成功且要出新卡片時的卡片內容</summary>
+    public Receipts.ReceiptCardView? UpdatedDraft { get; init; }
+}
 
 /// <summary>
 /// 執行 Claude 工具呼叫。擁有者一律為建構時的使用者（SA 2.4）：
@@ -20,7 +24,8 @@ public class ChatToolExecutor(
     RecordService records,
     BudgetService budget,
     IReadOnlyList<FundAccount>? accounts = null,
-    TransferService? transfers = null)
+    TransferService? transfers = null,
+    Receipts.ReceiptDraftService? drafts = null)
 {
     /// <summary>[新增] 本人全部帳戶（含停用）。工具只會在這份清單中比對，不會碰到別人的帳戶</summary>
     private readonly IReadOnlyList<FundAccount> _accounts = accounts ?? [];
@@ -44,6 +49,8 @@ public class ChatToolExecutor(
                 "add_transfer" => await AddTransferAsync(input, ct),
                 "query_transfers" => await QueryTransfersAsync(input, ct),
                 "delete_transfer" => await DeleteTransferAsync(input, ct),
+                "update_receipt_draft" => await UpdateDraftAsync(input, ct), // [新增] V008
+                "cancel_receipt_draft" => await CancelDraftAsync(input, ct),
                 _ => Error($"未知工具：{name}"),
             };
         }
@@ -254,6 +261,86 @@ public class ChatToolExecutor(
         });
     }
 
+    // ───────────── [新增] V008 確認卡片（SA 收據照片 4.5）─────────────
+
+    private Receipts.ReceiptDraftService Drafts => drafts ?? throw new ToolInputException("目前無法修改單據卡片");
+
+    private static Guid ParseDraftId(string? s) => Guid.TryParse(s, out var g) ? g : throw new ToolInputException("找不到這張卡片");
+
+    private async Task<ToolResult> UpdateDraftAsync(JsonObject input, CancellationToken ct)
+    {
+        var id = ParseDraftId(Str(input, "draft_id"));
+        if (Str(input, "type") is { } t && ParseType(t) == TxnType.Income)
+            throw new ToolInputException("照片記帳只能記支出，收入請直接打字記，例如『薪水 30000』");
+
+        // 主／子分類（限定支出）、帳戶（只接受啟用中）沿用 add_record 的解析與錯誤訊息
+        var mainName = Str(input, "main_category");
+        var setSub = input.ContainsKey("sub_category");
+        var subName = setSub ? Str(input, "sub_category") : null;
+        if (subName == "none") subName = null;
+        MainCategoryDto? main = mainName is null ? null : ResolveActiveMain(TxnType.Expense, mainName);
+        int? subId = null;
+        if (subName is not null)
+        {
+            if (main is not null) subId = ResolveSubUnder(main, subName).Sub.Id;
+            else
+            {
+                var (m, sub) = ResolveSubAnywhere(TxnType.Expense, subName);
+                main = m;
+                subId = sub.Id;
+            }
+        }
+
+        int? accountId = Str(input, "account") is { } an ? ResolveAccount(an, null).Id : null;
+        var paid = input["paid"] is JsonValue pv && pv.TryGetValue<bool>(out var pb) && pb;
+        var r = await Drafts.UpdateAsync(me, id, new Receipts.DraftPatch
+        {
+            Amount = Int(input, "amount"),
+            Date = ParseDate(Str(input, "date")),
+            MainCategoryId = main?.Id,
+            SetSub = setSub,
+            SubCategoryId = subId,
+            AccountId = accountId,
+            SetNote = input.ContainsKey("note"),
+            Note = Str(input, "note"),
+            Paid = paid,
+        }, ct);
+        if (!r.Ok) return Error(r.Error!);
+
+        var d = r.Draft!;
+        var card = r.ShowCard ? await Drafts.CardWithDuplicateAsync(me, d, ct) : null;
+        var json = JsonSerializer.Serialize(new
+        {
+            ok = true,
+            draft = new
+            {
+                draft_id = d.Id.ToString("N"),
+                status = Receipts.ReceiptDraftService.StatusLabel(d.Status),
+                amount = d.Amount,
+                date = d.RecordDate is { } rd ? DateRange.Fmt(rd) : null,
+                note = d.Note,
+            },
+            instruction = r.ShowCard
+                ? "已更新並送出新卡片。請告訴使用者改了什麼，並請他按新卡片的『確認記帳』才會記帳。"
+                : d.Status == ReceiptDraftStatus.AskPaid ? "已更新，但這張還在等待是否已繳，請再問使用者是否已經繳了。" : "已更新，但還需要使用者回覆實付金額。",
+        }, JsonOpts);
+        return new ToolResult(json, false) { UpdatedDraft = card };
+    }
+
+    private async Task<ToolResult> CancelDraftAsync(JsonObject input, CancellationToken ct)
+    {
+        var id = ParseDraftId(Str(input, "draft_id"));
+        var r = await Drafts.CancelAsync(me, id, null, ct);
+        return r.Outcome switch
+        {
+            Receipts.DraftActionOutcome.Cancelled => Ok(new { ok = true, note = "已取消，這張照片不會記帳" }),
+            Receipts.DraftActionOutcome.Gone => Error("找不到這張卡片"),
+            Receipts.DraftActionOutcome.AlreadyConfirmed => Error("這張卡片已記帳，不能取消；要刪除請用 delete_record（剛剛那一筆）"),
+            Receipts.DraftActionOutcome.AlreadyCancelled => Error("這張卡片已取消"),
+            _ => Error("這張卡片已過期"),
+        };
+    }
+
     // ───────────── [新增] 轉帳（SA 帳戶餘額與轉帳 4.9、T11～T14）─────────────
 
     private TransferService Transfers => transfers ?? throw new ToolInputException("目前無法記轉帳");
@@ -454,6 +541,7 @@ public class ChatToolExecutor(
         account = r.Account.Name,
         note = r.Note,
         recurring = r.Source == RecordSources.Recurring, // [新增] V007：固定收支自動產生（D102）
+        photo = r.Source == RecordSources.LinePhoto, // [新增] V008：照片記的（SA 收據照片 4.7）
     };
 
     private static ToolResult Ok(object o, RecordDto? added = null) => new(JsonSerializer.Serialize(o, JsonOpts), false, added);

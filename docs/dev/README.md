@@ -55,6 +55,15 @@ ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機
 | `Line__Login__ChannelId`／`Line__Login__ChannelSecret` | LINE Login channel；未設定時按「用 LINE 登入」（`/auth/login/line`）會顯示「尚未設定」 |
 | `Line__Bot__ChannelSecret`／`Line__Bot__AccessToken` | Messaging API channel（webhook 簽章驗證、回覆與推播） |
 | `Anthropic__ApiKey`／`Anthropic__Model` | AI 對話記帳 |
+| `ReceiptPhoto__Enabled` | LINE 照片記帳開關，預設 `true`；`false` 時傳照片回「目前僅支援文字訊息記帳。」（V008，D130） |
+| `ReceiptPhoto__Model`／`ReceiptPhoto__Effort` | 照片判讀模型，預設 `claude-haiku-5-5`／`low`；改用 Haiku 4.5 時 Effort 要設空字串，並把 `MaxEdge`／`MaxVisualTokens` 改成 `1568`／`1568` |
+| `ReceiptPhoto__DailyLimit` | 每人每天照片張數上限，預設 `30`（小於 1 視為功能關閉，Q3） |
+| `ReceiptPhoto__MaxTokens`／`MaxEdge`／`MaxVisualTokens` | 判讀輸出上限 `2048`、照片長邊 `2576`、每段影像 Token `4784` |
+| `ReceiptPhoto__MaxImagesPerSet`／`MaxDownloadBytes`／`DownloadTimeoutSeconds`／`ClaudeTimeoutSeconds` | 一次最多 `10` 張、照片上限 10 MB、下載逾時 `10` 秒、判讀逾時 `30` 秒 |
+| `ReceiptPhoto__DraftHours` | 確認卡片有效時間，預設 `24` 小時 |
+| `ReceiptPhoto__MaxParallelPerRequest`／`MaxConcurrentPerInstance` | 同一請求平行 `3` 張、每個執行個體同時 `4` 張（D112） |
+| `ReceiptPhoto__QrDecode`／`ReceiptPhoto__PushFallback` | 先解電子發票 QR（預設 `true`）；回覆權杖過期時改推播（預設 `true`，會用到 LINE 推播額度） |
+| `Line__Bot__DataApiBaseUrl` | 下載照片的 LINE API，預設 `https://api-data.line.me` |
 | `Backup__Bucket` | 每日備份匯出的 GCS bucket |
 | `Backup__ExportTimeoutSeconds` | 匯出輪詢上限，預設 `480`（Cloud Run `--timeout=600`、Scheduler `--attempt-deadline=630s`，SA 15.7） |
 | `Chat__RateLimitPerMinute` | 對話記帳限流，每人每分鐘次數，預設 `10`（網站與 LINE 共用，SA 15.3） |
@@ -125,10 +134,21 @@ dotnet run --project tools/AllMoneyBack.Migrator -- --sqlite ./ledger.db --pg "<
   - 產生只在 `RecurringService`：每筆設定一個交易，鎖序 `app_user` → 設定列，每期先 `INSERT recurring_occurrence … ON CONFLICT DO NOTHING` 佔位再經 `RecordService`／`TransferService` 寫入；帳戶或分類停用時記 `failed`、自動暫停並 LINE 通知。到期日演算法在 `RecurrenceCalc`（29～31 日小月記在月底、2/29 平年記在 2/28）。
   - 回退：**先在 Cloud Scheduler 暫停 `amb-recurring`**（V006 版沒有這個端點，會一直 404 重試），Cloud SQL 建隨選備份，把程式回退到 V006 版映像（main `0cd907c`），再執行 `dotnet ef database update V006_BalanceTransfer`。設定、每期紀錄與來源連結留在 `zz_v007_*`（再次回復會覆蓋），自動產生的紀錄與轉帳保留、改成 `web_form` 來源；回復後跑 3.5「部署前」查詢，數字要與回復前相同。重新套用 V007 不會自動還原設定；人工還原時 `zz_v007_recurring_occurrence` 一定要一起還原。
   - 回復期間有人刪除帳號：V006 版 `amb_delete_user` 不會刪 `zz_v007_*`，維運要依 SA 3.4 另外刪該使用者在 `zz_v007_*` 的列（V008 刪表）。
-  - V008_DropBackups（2026-12-18 之後另開）：刪 `zz_v003_*`、`zz_v004_*`、`zz_v006_*`、`zz_v007_*`。
+  - V009_DropBackups（2026-12-18 之後另開，原 V008 順延）：刪 `zz_v003_*`、`zz_v004_*`、`zz_v006_*`、`zz_v007_*`、`zz_v008_*`。
+- LINE 收據照片記帳（V008_ReceiptPhoto，收據照片記帳 SA 3.3～3.5）：隨啟動時 Migration 執行，新增 `receipt_draft`（確認卡片）、`receipt_photo_usage`（每日張數與 Token），`ledger_record` 加 `invoice_number` 與來源 `line_photo`，並以 `CREATE OR REPLACE` 更新 `amb_delete_user`（多刪卡片與用量）。不更新既有紀錄，數秒內完成。
+  - 部署前：Cloud SQL 隨選備份，跑 SA 3.5「部署前」查詢；確認 API 金鑰可用 `claude-haiku-5-5`；到 LINE Official Account Manager 確認推播額度（Q1 推播備援會用到）；`App__Operator__PolicyEffectiveDate` 與 `PolicyController.LastUpdated` 改成實際上線日（Q2，目前填 2026-12-10）。
+  - 部署後：跑 3.5「部署後」查詢（8 個限制都在、`audit_log` 有 `RECEIPT_INSTALL`），用測試帳號傳一張發票照片走完「出卡片 → 按確認記帳」。營運用量與費用：[`receipt-usage.sql`](receipt-usage.sql)。
+  - 照片不落地：只在記憶體處理，log 不含金額、店家、品項或影像。對話上下文只存文字摘要，`ChatHistory.AppendAsync` 遇到影像內容會丟例外。
+  - 確認卡片的「只記一筆」：交易內 `SELECT … FOR UPDATE` 鎖卡片 → 條件式 UPDATE（狀態、版本、未過期）必須影響 1 筆 → `record_id` 唯一。過期卡片由 `purge-trash` 一併刪除（`job_run.message` 多 `receipt drafts` 筆數），用量列保留 400 天。
+  - 能不回退就不回退：先設 `ReceiptPhoto__Enabled=false`。真的要回退：Cloud SQL 隨選備份，程式回退到 V007 版映像，`dotnet ef database update V007_Recurring`；照片紀錄留下、來源改 `line`，發票號碼留在 `zz_v008_record_photo`（SA 3.4）。
+  - 原訂 V008_DropBackups 順延為 V009，並多刪 `zz_v008_*`。
 - Migrator（舊 SQLite 匯入）：全部紀錄掛到主管理員目前的預設帳戶（沒有就建「現金」），報告多 `DefaultAccount`，比對鍵多 `account:{帳戶名稱}`。
 
 ## 與 SA 規格的差異
+
+- 收據照片 6 檔案清單：照片處理放在 `Web/Line/ReceiptPhotoHandler.cs`（不是 `Core/Receipts/`），因為要共用 Web 的 `ChatRateLimiter`；LINE 事件的共用檢查（去重、一對一、使用者狀態）抽成 `Web/Line/LineGate.cs`。影像前處理在 `Infrastructure/Imaging/SkiaReceiptImageProcessor.cs`（SkiaSharp 3.119＋ZXing.Net 0.16）。
+- 收據照片 5.1：Claude 回 `clear` 但候選金額裡還有不同於總額的金額時，當作 `ambiguous` 反問（避免把「收現」「小計」當實付）。
+- 收據照片的離線評測工具（ReceiptEval，標示 Should）本次未做，判讀品質由 QA 依成功指標用實際照片驗收。
 
 - 隱私權政策與刪除帳號 3.3 第 4b 段：空資料庫跑 V004 時，`ACCOUNT_CONVERT` 的 `before_data` 是 NULL、`after_data.groups` 是 JSON `null`，原文的 `jsonb_each` 會報「cannot call jsonb_each on a non-object」，刪除整批失敗。改成只處理型別是物件的欄位（`jsonb_typeof = 'object'`），其餘不動。
 - 隱私權政策與刪除帳號 4.5：刪除頁的 Model 維持 `AppUser`（讓已開通者能套 `_Layout`），刪除頁的內容放 `ViewData["Deletion"]`（`DeletionPageModel`）。

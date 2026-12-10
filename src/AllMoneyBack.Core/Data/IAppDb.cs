@@ -15,6 +15,8 @@ public interface IAppDb
     DbSet<AccountTransfer> Transfers { get; }
     DbSet<RecurringRule> RecurringRules { get; } // [新增] V007
     DbSet<RecurringOccurrence> RecurringOccurrences { get; } // [新增] V007
+    DbSet<ReceiptDraft> ReceiptDrafts { get; } // [新增] V008
+    DbSet<ReceiptPhotoUsage> ReceiptPhotoUsages { get; } // [新增] V008
     DbSet<UserSetting> UserSettings { get; }
     DbSet<BudgetAlert> BudgetAlerts { get; }
     DbSet<ChatMessage> ChatMessages { get; }

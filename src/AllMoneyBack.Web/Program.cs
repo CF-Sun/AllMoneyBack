@@ -37,6 +37,8 @@ builder.Services.AddAllMoneyBack(config);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<CurrentUser>();
 builder.Services.AddSingleton(new ChatRateLimiter(config.GetValue("Chat:RateLimitPerMinute", ChatRateLimiter.DefaultPermitsPerMinute))); // [新增] 限流
+builder.Services.AddSingleton<AllMoneyBack.Web.Line.ReceiptConcurrency>(); // [新增] V008 每個執行個體同時處理照片上限（D112）
+builder.Services.AddScoped<AllMoneyBack.Web.Line.ReceiptPhotoHandler>();
 builder.Services.AddScoped<IAuthorizationHandler, ActiveUserHandler>();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 builder.Services.AddProblemDetails();

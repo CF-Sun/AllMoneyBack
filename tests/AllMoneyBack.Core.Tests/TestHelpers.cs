@@ -21,11 +21,18 @@ public class FakeLine : ILineMessaging
     public List<(string Token, IReadOnlyList<JsonObject> Messages)> Replies { get; } = [];
     public bool IsConfigured => true;
 
-    public Task ReplyAsync(string replyToken, IReadOnlyList<JsonObject> messages, CancellationToken ct = default)
+    public Task<bool> ReplyAsync(string replyToken, IReadOnlyList<JsonObject> messages, CancellationToken ct = default)
     {
         Replies.Add((replyToken, messages));
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
+
+    public Task<bool> PushAsync(string to, IReadOnlyList<JsonObject> messages, CancellationToken ct = default) => Task.FromResult(true);
+
+    public Task<bool> StartLoadingAsync(string userId, int seconds, CancellationToken ct = default) => Task.FromResult(true);
+
+    public Task<LineContent> GetContentAsync(string messageId, long maxBytes, CancellationToken ct = default)
+        => Task.FromResult(new LineContent(ContentStatus.Gone));
 
     public Task<bool> PushTextAsync(string to, string text, CancellationToken ct = default)
     {
@@ -68,6 +75,9 @@ public sealed class Services : IAsyncDisposable
     public TransferService Transfers { get; }
     public BalanceService Balances { get; }
     public RecurringService Recurrings { get; } // [新增] V007
+    public Receipts.ReceiptOptions ReceiptOptions { get; } = new(); // [新增] V008
+    public Receipts.ReceiptUsageService ReceiptUsage { get; }
+    public Receipts.ReceiptDraftService Drafts { get; }
 
     public Services(TestDatabase tdb, DateTimeOffset? now = null)
     {
@@ -87,6 +97,8 @@ public sealed class Services : IAsyncDisposable
         Transfers = new TransferService(Db, Audit, Time);
         Balances = new BalanceService(Db, Audit, Time);
         Recurrings = new RecurringService(Db, Records, Transfers, Budget, Line, Audit, Time, NullLogger<RecurringService>.Instance);
+        ReceiptUsage = new Receipts.ReceiptUsageService(Db);
+        Drafts = new Receipts.ReceiptDraftService(Db, Records, Accounts, ReceiptUsage, Budget, new ChatHistory(Db), Time, ReceiptOptions);
     }
 
     /// <summary>[新增] V007：把假時鐘設成台北某一天的中午</summary>
@@ -94,6 +106,10 @@ public sealed class Services : IAsyncDisposable
 
     public ChatService Chat(IClaudeClient claude) => new(claude, new ChatHistory(Db), Categories, Records, Budget, Accounts, Transfers, Time,
         new ChatOptions(), NullLogger<ChatService>.Instance);
+
+    /// <summary>[新增] V008：帶確認卡片服務（LINE 通道會列出開著的卡片、加卡片工具）</summary>
+    public ChatService ChatWithDrafts(IClaudeClient claude) => new(claude, new ChatHistory(Db), Categories, Records, Budget, Accounts, Transfers, Time,
+        new ChatOptions(), NullLogger<ChatService>.Instance, Drafts);
 
     /// <summary>建立主管理員與一般使用者；每個形式建主分類「現金」「轉帳」，兩者底下各有子分類「泌乳」「臨托」</summary>
     public async Task<(AppUser Admin, AppUser User)> SeedAsync()

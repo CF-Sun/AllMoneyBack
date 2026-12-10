@@ -78,7 +78,10 @@ public static class RecordSources
     /// <summary>[新增] V007：固定收支自動產生（A6、D89）。API 無法寫入，只有 RecurringService 會用</summary>
     public const string Recurring = "recurring";
 
-    public static readonly IReadOnlyList<string> All = [Line, WebChat, WebForm, Recurring]; // [調整] V007 加 recurring
+    /// <summary>[新增] V008：LINE 照片確認卡片按「確認記帳」後寫入（D116）。網站與對話 API 不能指定</summary>
+    public const string LinePhoto = "line_photo";
+
+    public static readonly IReadOnlyList<string> All = [Line, WebChat, WebForm, Recurring, LinePhoto]; // [調整] V007 加 recurring、V008 加 line_photo
 }
 
 public class AppUser
@@ -157,6 +160,9 @@ public class LedgerRecord
 
     /// <summary>[新增] V007：產生這筆的固定收支；刪除設定後為 NULL（D89、Q3）</summary>
     public Guid? RecurringId { get; set; }
+
+    /// <summary>[新增] V008：發票號碼（2 個大寫英文＋8 位數字）。只有照片記帳會寫入，網站與對話都不能改（D117）</summary>
+    public string? InvoiceNumber { get; set; }
 
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -382,4 +388,78 @@ public class LineWebhookEvent
 {
     public string WebhookEventId { get; set; } = "";
     public DateTimeOffset ReceivedAt { get; set; }
+}
+
+/// <summary>[新增] V008 確認卡片狀態（D118）</summary>
+public static class ReceiptDraftStatus
+{
+    public const string Pending = "pending";
+    public const string AskAmount = "ask_amount";
+    public const string AskPaid = "ask_paid";
+    public const string Confirmed = "confirmed";
+    public const string Cancelled = "cancelled";
+    public const string Expired = "expired";
+
+    /// <summary>開著的三種狀態（還可以修改、確認或取消）</summary>
+    public static readonly IReadOnlyList<string> Open = [Pending, AskAmount, AskPaid];
+
+    public static bool IsOpen(string status) => status is Pending or AskAmount or AskPaid;
+}
+
+/// <summary>
+/// [新增] V008 確認卡片（receipt_draft，D118～D121）：照片判讀結果，按「確認記帳」才寫成紀錄。
+/// 不存照片；確認、取消、過期後內容欄位一律清空（CHECK 保證）。
+/// </summary>
+public class ReceiptDraft
+{
+    public Guid Id { get; set; }
+    public long UserId { get; set; }
+    public string LineMessageId { get; set; } = "";
+    public string Status { get; set; } = ReceiptDraftStatus.Pending;
+    public short Revision { get; set; } = 1;
+    public int? Amount { get; set; }
+
+    /// <summary>jsonb：[{"amount":1280,"label":"應付"},…]，只有 ask_amount 有值</summary>
+    public string? AmountCandidates { get; set; }
+
+    public DateOnly? RecordDate { get; set; }
+    public bool? DateOnReceipt { get; set; }
+
+    /// <summary>固定為支出（1），只為了與主分類做複合外鍵</summary>
+    public TxnType TxnType { get; set; } = TxnType.Expense;
+
+    public int? MainCategoryId { get; set; }
+    public bool? MainDefaulted { get; set; }
+    public int? SubCategoryId { get; set; }
+    public int? AccountId { get; set; }
+    public bool? AccountDefaulted { get; set; }
+    public string? Merchant { get; set; }
+    public string? Note { get; set; }
+    public string? InvoiceNumber { get; set; }
+    public bool FromQr { get; set; }
+    public Guid? RecordId { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>[新增] V008 每人每天的照片用量（receipt_photo_usage，D123、D124），不存任何單據內容</summary>
+public class ReceiptPhotoUsage
+{
+    public long UserId { get; set; }
+    public DateOnly UsageDate { get; set; }
+    public int Photos { get; set; }
+    public int Cards { get; set; }
+    public int Asked { get; set; }
+    public int Rejected { get; set; }
+    public int Failed { get; set; }
+    public int Edited { get; set; }
+    public int Confirmed { get; set; }
+    public int Cancelled { get; set; }
+    public int QrUsed { get; set; }
+    public int QrMismatch { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }
