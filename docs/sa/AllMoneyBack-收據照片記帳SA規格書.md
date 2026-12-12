@@ -1,6 +1,6 @@
 # SA 規格交付文件：LINE 傳收據照片 AI 辨識記帳（US-56～US-64）
 
-- 版本：**v1.1**（2026-12-11 依 QA 報告 `docs/qa/AllMoneyBack-收據照片記帳QA測試報告.md`（PR #35）裁定 BUG-P01、BUG-P02 與待釐清 C-01～C-06，見 0.4 節、第 11、12 節；**Q5 已由 CfSun 於 2026-12-11 確認照建議（手動驗收）；Q4 待 CfSun 決定**，第 12 節先照 SA 建議寫）。v1.0 定稿 2026-12-10，0.2 節 Q1～Q3 已由 CfSun 於 2026-12-10 確認，三題都照 SA 建議
+- 版本：**v1.1**（2026-12-11 依 QA 報告 `docs/qa/AllMoneyBack-收據照片記帳QA測試報告.md`（PR #35）裁定 BUG-P01、BUG-P02 與待釐清 C-01～C-06，見 0.4 節、第 11、12 節；**Q4、Q5 已由 CfSun 確認，都照 SA 建議**（Q5 手動驗收，2026-12-11；Q4 卡片加註不擋，2026-12-12），v1.1 定稿）。v1.0 定稿 2026-12-10，0.2 節 Q1～Q3 已由 CfSun 於 2026-12-10 確認，三題都照 SA 建議
 - 依據：PM 清單 [`prd/AllMoneyBack-收據照片記帳PM需求交付清單.md`](../prd/AllMoneyBack-收據照片記帳PM需求交付清單.md)（PR #32，US-56～US-64，Q1～Q3 與假設 A1～A8 由 CfSun 2026-12-10 決定）、[`AllMoneyBack-固定收支SA規格書.md`](AllMoneyBack-固定收支SA規格書.md)（V007，以下稱「固定收支規格」）、[`AllMoneyBack-隱私權政策與刪除帳號SA規格書.md`](AllMoneyBack-隱私權政策與刪除帳號SA規格書.md)（V005，以下稱「刪除帳號規格」）、[`AllMoneyBack-改版SA規格書.md`](AllMoneyBack-改版SA規格書.md)（LINE Webhook、對話記帳、限流），現行原始碼 main `237a070`
 - 技術基準：沿用現行系統，ASP.NET Core MVC（.NET 10）＋ **PostgreSQL 16**（Cloud SQL）＋ EF Core 10，Cloud Run 1 vCPU／512 MiB、最多 2 個執行個體。DDL 用 PostgreSQL 寫，不是 MSSQL
 - 驗證：3.3、3.4 的 SQL 已在 PostgreSQL 16.15 上，以 `dotnet ef migrations script` 產生的 V001～V007 實際 DDL 加測試資料跑過：套用 → 資料庫擋下 20 種不合法資料（錯誤來源、發票號碼格式、手續費／固定收支紀錄帶發票、同一張照片兩張卡片、別人的帳戶、收入主分類、子分類不屬於主分類、卡片形式不是支出、待確認沒有金額、候選金額少於 2 個、反問金額時又有金額、已確認還留著內容、已取消卻連到紀錄、修改超過 50 次、金額 0、LINE 訊息 id 非數字、過期時間早於建立時間、用量負數、同人同日兩列…）→ **三個連線同時按同一張卡片的「確認記帳」只記 1 筆**，另外兩個回「已記過」→ 卡片開著時帳戶、子分類、主分類被刪除，該欄變 NULL、卡片仍有效；卡片指到的紀錄被清出垃圾桶也不擋 → **40 個連線同時搶每日額度（上限 30），剛好 30 個成功** → `amb_delete_user` 刪除有卡片、用量、照片紀錄的使用者後殘留 0 筆 → 回復後紀錄與轉帳筆數金額不變、`line_photo` 改回 `line`、`zz_v008_*` 留存正確、V007 版刪除帳號函式可用 → 再套用 → 再回復 → 空資料庫通過 → 多一張未歸類外鍵的表時整批回滾、沒有留下任何異動
@@ -89,17 +89,16 @@ PM 清單第 6 節「待 SA 確認」的回覆：
 | D140 | Webhook 回應時間（v1.1，C-03） | 維持同步處理（D112），但**事件處理不再跟著 HTTP 請求一起被取消**：改用「應用程式停止」連結＋`Line:Bot:EventTimeoutSeconds`（預設 120 秒）的取消權杖，不用 `HttpContext.RequestAborted`；照片處理被取消時也扣回額度。LINE Developers Console 的 Webhook 重送維持**關閉**（預設），打開「錯誤統計彙整」。上線前實測一次（11.4）；實測若發現卡片送不到，改用 Cloud Tasks 佇列另案處理 |
 | D141 | 打字「確認」的程式防線（v1.1，C-04） | 防線放在**工具執行**，不攔輸入文字：LINE 通道的 `add_record`，金額等於本人任一張開著且有金額的卡片，而且**這一輪使用者打的字裡沒有這個金額**時，不新增，回工具錯誤請使用者按卡片按鈕。不攔「確認」「好」這些字，因為刪除的二次確認也用它們（對話規則第 6 點），攔了刪除會壞。11.5 |
 | D142 | 政策文字「失效即清除」（v1.1，C-05） | 第 10 節第 5 點改寫成與實際行為一致：確認或取消時**立即**清除；沒處理的 24 小時後失效，最長約 2 天內完全刪除。清除排程不變。11.6 |
-| D143 | 日期離今天太遠（v1.1，C-01，**Q4 待 CfSun 決定**） | 建議：卡片上的日期早於今天 60 天以上、或晚於今天時，日期旁加註「請確認日期」，照樣可以按確認，不擋。只改卡片顯示，不改資料表。11.7 |
+| D143 | 日期離今天太遠（v1.1，C-01，**Q4 已確認照建議**） | 卡片上的日期早於今天 60 天以上、或晚於今天時，日期旁加註「請確認日期」，照樣可以按確認，不擋。只改卡片顯示，不改資料表。11.7 |
 | D144 | 準確度驗收方式（v1.1，C-06，**Q5 已確認照建議**） | `ReceiptEval` 工具不做（移到 Later）；上線後由 CfSun 用自己的帳號傳 30 張照片手動驗收，速度與費用看 log 與 `docs/dev/receipt-usage.sql`；只驗預設設定（Haiku 5.5、effort low），不達標才補做工具比較模型。11.8 |
 
-### 0.4 v1.1 CfSun 決定事項（Q4 待決定；Q5 已確認，2026-12-11）
+### 0.4 v1.1 CfSun 已確認（Q4 2026-12-12、Q5 2026-12-11，都照 SA 建議）
 
 | 題號 | 問題 | 選項 | SA 建議 |
 |---|---|---|---|
-| Q4（C-01） | 單據上的日期離今天太遠（例如 AI 把 2026 讀成 2020，或打字打成 2099）時怎麼辦？目前照樣出卡片，只靠使用者看卡片 | A 卡片加註「請確認日期」，不擋／B 維持現狀／C 早於 60 天的不出卡片，請改打字記 | **A**。誤讀年份最常見，加一行提醒就能抓到，又不會擋到真的要補記舊單據的人（多一次打字修正即可）。只改卡片顯示，Dev 約半小時 |
+| Q4（C-01） | 單據上的日期離今天太遠（例如 AI 把 2026 讀成 2020，或打字打成 2099）時怎麼辦？目前照樣出卡片，只靠使用者看卡片 | A 卡片加註「請確認日期」，不擋／B 維持現狀／C 早於 60 天的不出卡片，請改打字記 | **A**。誤讀年份最常見，加一行提醒就能抓到，又不會擋到真的要補記舊單據的人（多一次打字修正即可）。只改卡片顯示，Dev 約半小時。**CfSun 2026-12-12 確認選 A** |
 | Q5（C-06） | 規格 9.2 的 `ReceiptEval` 自動評測工具 Dev 沒做，成功標準 1～4（準確度、速度、費用）要怎麼驗收？ | A 上線後手動驗收 30 張，不達標再補工具／B 先補做工具（Dev 約 1 天），照原規格 55 張、3 組模型設定各跑 2 次再上線 | **A**。每張約 NT$0.03，換模型只要改環境變數，選錯的代價很低；真正花時間的是收集與標註照片，不是工具。手動 30 張就看得出有沒有大問題。代價：成功標準 1 的樣本從 40 張降為 25 張看得清楚的單據，統計上較粗。**CfSun 2026-12-11 確認選 A** |
 
-CfSun 選了與建議不同的選項時，SA 只改第 12 節對應的列，其餘不變。
 
 ---
 
@@ -1219,7 +1218,7 @@ DELETE FROM receipt_photo_usage WHERE usage_date < (now() AT TIME ZONE 'Asia/Tai
 | `ReceiptPhoto:MaxConcurrentPerInstance` | 4 | D112 |
 | `ReceiptPhoto:QrDecode` | true | D115 |
 | `ReceiptPhoto:PushFallback` | true | Q1 |
-| `ReceiptPhoto:DateWarnDays` | 60 | v1.1 D143（依 Q4）：卡片日期早於今天幾天以上就加註「請確認日期」，0＝不提醒 |
+| `ReceiptPhoto:DateWarnDays` | 60 | v1.1 D143：卡片日期早於今天幾天以上就加註「請確認日期」，0＝不提醒 |
 | `Line:Bot:EventTimeoutSeconds` | 120 | v1.1 D140：Webhook 事件處理的上限時間（不跟 HTTP 連線一起取消） |
 | `Line:Bot:DataApiBaseUrl` | `https://api-data.line.me` | 4.6 |
 
@@ -1256,7 +1255,7 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 | 欄位 | 規則（程式，依序） |
 |---|---|
 | 金額 | 1) 電子發票 QR 的總計額；2) Claude `amount_status = clear` 且 `total_amount` 在 1～99,999,999、去重後的候選金額不超過 1 個（或唯一候選就是 total）；3) 其他依 5.2 不出卡片。金額為 0 回「這張的實付金額是 0 元，不需要記帳」 |
-| 日期 | 1) QR 開立日期；2) Claude `date` 是合法日期且不晚於今天（台北）；3) 都沒有，或 Claude 給的日期晚於今天、格式錯誤 → 今天，`date_on_receipt = false`，卡片註明「單據上看不到日期，先記今天」。未繳帳單（ask_paid）一律用今天（繳費日），使用者可打字改。v1.1（D143，待 Q4）：卡片顯示時日期早於今天 60 天以上或晚於今天，加註「請確認日期」 |
+| 日期 | 1) QR 開立日期；2) Claude `date` 是合法日期且不晚於今天（台北）；3) 都沒有，或 Claude 給的日期晚於今天、格式錯誤 → 今天，`date_on_receipt = false`，卡片註明「單據上看不到日期，先記今天」。未繳帳單（ask_paid）一律用今天（繳費日），使用者可打字改。v1.1（D143，Q4 已確認）：卡片顯示時日期早於今天 60 天以上或晚於今天，加註「請確認日期」 |
 | 主分類 | Claude `main_category` 與**啟用中的支出主分類**名稱相同（去空白、不分大小寫）→ 採用；否則用支出排序第一的啟用主分類（同對話記帳的預設），`main_defaulted = true`。沒有任何啟用的支出主分類 → 不出卡片，回「目前沒有可用的支出分類，請管理員先到分類維護頁新增」。v1.1（D139）：這項檢查提前到扣每日額度之前，不扣額度、不呼叫 Claude |
 | 子分類 | 在所選主分類底下且可選（本身與主分類都啟用）→ 採用；Claude 沒給主分類但給的子分類在啟用支出主分類中**只有一個**同名 → 連主分類一起採用；其他情況不選子分類 |
 | 帳戶 | Claude `account` 與本人**啟用中**的帳戶名稱相同 → 採用，`account_defaulted = false`；否則本人預設帳戶（`AccountService.EnsureDefaultAsync`＋`DefaultIdAsync`），`account_defaulted = true`。卡片與記帳後回覆一定寫出帳戶（D41） |
@@ -1567,7 +1566,7 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 | Q-31 | 假 LINE 送出 Webhook 後 2 秒就斷線（v1.1） | 照片照常處理完、卡片照常送出（reply 或推播）；log 沒有 `failed:aborted` | D140 |
 | Q-32 | 卡片 $85 開著時打「確認」「好」「記吧」，假 Claude 呼叫 `add_record` 金額 85（v1.1） | 沒有新紀錄；工具回錯誤；回覆請使用者按按鈕。打「全家 85」時照常新增；刪除的二次確認回「好」照常刪除 | D141 |
 | Q-33 | 隱私權政策第 6 點（v1.1） | 文字與第 10 節第 5 點（v1.1 版）相同 | D142 |
-| Q-34 | 卡片日期為 70 天前、今天、明天（打字改）（v1.1，依 Q4） | 70 天前與明天的日期旁有「請確認日期」，今天沒有；三張都可以按確認 | D143 |
+| Q-34 | 卡片日期為 70 天前、今天、明天（打字改）（v1.1） | 70 天前與明天的日期旁有「請確認日期」，今天沒有；三張都可以按確認 | D143 |
 
 ### 9.2 準確度、速度、費用（成功標準 1～4，同時用來選模型）
 
@@ -1616,7 +1615,7 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 |---|---|---|---|---|---|
 | BUG-P01 | `EInvoiceQr` 用 `\d`，Unicode 數字通過格式檢查後 `int.Parse` 拋例外 | 程式缺陷 | **修**（Minor，不擋上線） | D137 | Dev |
 | BUG-P02 | 手機條碼載具（`/AB12+C5`）沒有程式層過濾 | 規格不完整 | **修**：規格 5.1 補規則 | D138 | Dev |
-| C-01 | 日期沒有下限（2020 年、2099 年都照收） | 產品取捨 | **待 CfSun（Q4）**，建議卡片加註不擋 | D143 | CfSun → Dev |
+| C-01 | 日期沒有下限（2020 年、2099 年都照收） | 產品取捨 | **CfSun 確認（Q4）**：卡片加註「請確認日期」，不擋 | D143 | CfSun → Dev |
 | C-02 | 沒有支出分類時照樣呼叫 Claude、扣額度 | 規格順序不佳 | **修**：檢查提前到扣額度之前 | D139 | Dev |
 | C-03 | Webhook 同步等 Claude，最長 30 秒以上 | 架構風險 | **小改＋上線前實測**：事件處理不跟著 HTTP 連線取消；不改成背景佇列 | D140 | Dev＋CfSun 實測 |
 | C-04 | 打字「確認」只靠提示詞擋 | 規格不完整 | **修**：`add_record` 加程式防線 | D141 | Dev |
@@ -1708,7 +1707,7 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 
 `PolicyController.LastUpdated` 與生效日依 Q2 在上線日更新（本次修改還沒上線，不需另外再改一次日期）。
 
-### 11.7 C-01：日期離今天太遠（D143，待 Q4，以下為建議版 A）
+### 11.7 C-01：日期離今天太遠（D143，Q4 已確認選 A）
 
 - `FlexBuilder.ReceiptCard` 的日期列：
   - 日期晚於今天（台北）→「2099-01-01（晚於今天，請確認日期）」。只有打字修正會出現，照片判讀晚於今天的已在 5.1 改成今天。
@@ -1717,7 +1716,6 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 - `ReceiptCardView` 帶入今天日期（`AppTime.Today`）供比較；60 天寫成設定 `ReceiptPhoto:DateWarnDays`（預設 60，`0` 表示不提醒），4.9 設定表與 `docs/dev/README.md` 一併補上。
 - 不擋：卡片照樣有「確認記帳」按鈕；`update_receipt_draft` 的日期驗證維持與 `add_record` 相同（不加上下限）。
 - 不改資料表、不改 Migration。
-- Q4 選 B（維持現狀）：本節不做。選 C（擋掉）：SA 另補 5.2 的判斷列與回覆文字。
 
 ### 11.8 C-06：準確度驗收（D144，Q5 已確認選 A）
 
@@ -1757,6 +1755,6 @@ ReceiptPhoto user={UserId} msg={LineMessageId} outcome={card|ask_amount|ask_paid
 | 4 | C-03 | Minor | D140、11.4 | `LineWebhookController`（事件用自己的權杖）、`ReceiptPhotoHandler`（取消時退額度、`failed:aborted`）、`LineBotOptions.EventTimeoutSeconds`、`docs/dev/README.md` 環境變數表 | Web 測試：請求的 `RequestAborted` 在處理中取消 → 照片仍完成並回覆；`ApplicationStopping` 觸發 → 退額度、log `failed:aborted` |
 | 5 | C-04 | Minor | D141、11.5 | `ChatToolExecutor.add_record`（LINE）、`ChatService` 傳 `userText` | Core 測試：卡片 $85＋「確認」→ 擋；「全家 85」→ 新增；「1,280」對 $1,280、全形「８５」對 $85 → 新增；無卡片 → 新增；網站通道 → 新增；刪除二次確認不受影響 |
 | 6 | C-05 | 文字 | D142、第 10 節第 5 點 | `Views/Policy/Privacy.cshtml` 第 6 點換成 v1.1 文字 | Web 測試比對文字 |
-| 7 | C-01 | 體驗 | D143、11.7（**依 Q4**；選 B 則跳過） | `FlexBuilder.ReceiptCard`、`ReceiptCardView` 帶今天、`ReceiptOptions.DateWarnDays` | 純函式測試：70 天前、60 天前（不提醒）、今天、明天 |
+| 7 | C-01 | 體驗 | D143、11.7（Q4 已確認） | `FlexBuilder.ReceiptCard`、`ReceiptCardView` 帶今天、`ReceiptOptions.DateWarnDays` | 純函式測試：70 天前、60 天前（不提醒）、今天、明天 |
 
 不在本次修正範圍：`ReceiptEval`（Q5 確認不做，移到 Later）；11.9 的實測由 CfSun 在部署後做。
