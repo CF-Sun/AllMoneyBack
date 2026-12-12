@@ -24,8 +24,8 @@ public static partial class EInvoiceQr
     [GeneratedRegex(@"^[A-Z]{2}[0-9]{8}$")]
     private static partial Regex InvoiceRegex();
 
-    // 發票號碼(10) 日期(7) 隨機碼(4) 銷售額(8 hex) 總計額(8 hex) 買方統編(8) 賣方統編(8)
-    [GeneratedRegex(@"^[A-Z]{2}\d{8}\d{7}\d{4}[0-9A-Fa-f]{16}\d{16}")]
+    // 發票號碼(10)（v1.1 D137：只認 ASCII 數字 [0-9]，不用 \d 以免 Unicode 數字通過） 日期(7) 隨機碼(4) 銷售額(8 hex) 總計額(8 hex) 買方統編(8) 賣方統編(8)
+    [GeneratedRegex(@"^[A-Z]{2}[0-9]{8}[0-9]{7}[0-9]{4}[0-9A-Fa-f]{16}[0-9]{16}")]
     private static partial Regex LeftQrRegex();
 
     public static bool IsInvoiceNumber(string? s) => s is not null && InvoiceRegex().IsMatch(s);
@@ -37,7 +37,19 @@ public static partial class EInvoiceQr
     {
         if (string.IsNullOrEmpty(text) || text.StartsWith("**", StringComparison.Ordinal) || text.Length < MinLength) return null;
         if (!LeftQrRegex().IsMatch(text)) return null;
+        try
+        {
+            return ParseFields(text, today);
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentOutOfRangeException)
+        {
+            // v1.1 D137 第二道防線：轉換失敗當作沒解到 QR，交給 Claude
+            return null;
+        }
+    }
 
+    private static EInvoiceData? ParseFields(string text, DateOnly today)
+    {
         var invoice = text[..10];
         var roc = text.Substring(10, 7);
         var year = int.Parse(roc[..3], CultureInfo.InvariantCulture) + 1911;

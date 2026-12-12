@@ -51,6 +51,9 @@ public class ReceiptOptions
     /// <summary>reply 失敗時改用主動推播（Q1）</summary>
     public bool PushFallback { get; set; } = true;
 
+    /// <summary>[新增] v1.1 D143：卡片日期早於「今天 − N 天」時加註「請確認日期」；0 表示不提醒</summary>
+    public int DateWarnDays { get; set; } = 60;
+
     /// <summary>每日上限小於 1 視為功能關閉（D123）</summary>
     public bool IsOn => Enabled && DailyLimit >= 1;
 
@@ -77,6 +80,7 @@ public class ReceiptOptions
         Fix(nameof(MaxTokens), MaxTokens < 256, () => MaxTokens = d.MaxTokens);
         Fix(nameof(MaxDownloadBytes), MaxDownloadBytes < 1024, () => MaxDownloadBytes = d.MaxDownloadBytes);
         Fix(nameof(DownloadTimeoutSeconds), DownloadTimeoutSeconds < 1, () => DownloadTimeoutSeconds = d.DownloadTimeoutSeconds);
+        Fix(nameof(DateWarnDays), DateWarnDays < 0, () => DateWarnDays = d.DateWarnDays);
         Fix(nameof(ClaudeTimeoutSeconds), ClaudeTimeoutSeconds < 1, () => ClaudeTimeoutSeconds = d.ClaudeTimeoutSeconds);
         Fix(nameof(InstanceWaitSeconds), InstanceWaitSeconds < 0, () => InstanceWaitSeconds = d.InstanceWaitSeconds);
         Fix(nameof(Model), string.IsNullOrWhiteSpace(Model), () => Model = d.Model);

@@ -20,16 +20,21 @@ public static partial class ReceiptNoteBuilder
     [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")]
     private static partial Regex EmailRegex();
 
+    // v1.1 D138：財政部手機條碼載具（/ 開頭＋7 碼 0-9 A-Z . + -），只刪片段
+    [GeneratedRegex(@"(?<![0-9A-Za-z])/[0-9A-Z.+\-]{7}(?![0-9A-Za-z.+\-])")]
+    private static partial Regex MobileCarrierRegex();
+
     [GeneratedRegex(@"\s+")]
     private static partial Regex SpacesRegex();
 
-    /// <summary>過濾一段文字：含敏感字眼的整段拿掉（回 null）；刪除長數字與 Email；過濾後空白回 null</summary>
+    /// <summary>過濾一段文字：含敏感字眼的整段拿掉（回 null）；刪除長數字、Email 與手機條碼載具；過濾後空白回 null</summary>
     public static string? Clean(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
         if (SensitiveWords.Any(w => s.Contains(w, StringComparison.Ordinal))) return null;
         var t = EmailRegex().Replace(s, " ");
         t = LongDigitsRegex().Replace(t, " ");
+        t = MobileCarrierRegex().Replace(t, " ");
         t = SpacesRegex().Replace(t, " ").Trim();
         return t.Length == 0 ? null : t;
     }

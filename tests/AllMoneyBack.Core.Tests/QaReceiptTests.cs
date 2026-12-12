@@ -57,7 +57,7 @@ public class QaReceiptPureTests
     }
 
     /// <summary>\d 在 .NET 會比對 Unicode 數字（例如阿拉伯-印度數字），int.Parse 隨即拋 FormatException：畸形 QR 應當作「沒解到」，不是讓整張照片走例外路徑。</summary>
-    [Test, Category("KnownDefect"), Explicit("BUG-P01：日期欄含 Unicode 數字的 QR 讓 EInvoiceQr.Parse 拋例外")]
+    [Test, Category("KnownDefect")] // BUG-P01（SA v1.1 D137 已修：正規表示式改 [0-9]，轉換失敗回 null）
     public void Qr_UnicodeDigitsInDate_ReturnsNullNotThrow()
     {
         var evil = Left(roc: "١١٥١٢١٠"); // 阿拉伯-印度數字 7 位
@@ -174,7 +174,7 @@ public class QaReceiptPureTests
     }
 
     /// <summary>手機條碼載具（/ 開頭 7 碼英數）沒有「載具」字眼也沒有長數字：目前會原樣進備註。提示詞要求 Claude 不輸出，程式層無防線。</summary>
-    [Test, Category("KnownDefect"), Explicit("BUG-P02（Minor）：手機條碼載具格式沒有程式層過濾")]
+    [Test, Category("KnownDefect")] // BUG-P02（SA v1.1 D138 已修：ReceiptNoteBuilder.Clean 刪除手機條碼載具片段）
     public void Note_MobileBarcodeCarrier_IsFiltered()
     {
         var note = ReceiptNoteBuilder.Build("全家", ["/AB12+C5", "咖啡"], 2, false, null, null);
