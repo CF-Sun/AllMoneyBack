@@ -25,7 +25,8 @@ public class ChatToolExecutor(
     BudgetService budget,
     IReadOnlyList<FundAccount>? accounts = null,
     TransferService? transfers = null,
-    Receipts.ReceiptDraftService? drafts = null)
+    Receipts.ReceiptDraftService? drafts = null,
+    string? userText = null)
 {
     /// <summary>[新增] 本人全部帳戶（含停用）。工具只會在這份清單中比對，不會碰到別人的帳戶</summary>
     private readonly IReadOnlyList<FundAccount> _accounts = accounts ?? [];
@@ -90,10 +91,16 @@ public class ChatToolExecutor(
         var accountName = Str(input, "account");
         int? accountId = accountName is null ? null : ResolveAccount(accountName, null).Id;
 
+        var amount = Int(input, "amount") ?? throw new ToolInputException("缺少金額");
+
+        // [新增] v1.1 D141：LINE 通道（有卡片服務）時，金額等於開著的卡片、使用者這一輪又沒打出這個金額 → 不新增
+        if (drafts is not null && Receipts.ReceiptAddGuard.ShouldBlock(amount, await drafts.OpenAmountsAsync(me, ct), userText))
+            return Error(Receipts.ReceiptAddGuard.BlockedMessage);
+
         var rec = await records.CreateAsync(me, new RecordCreate
         {
             Date = ParseDate(Str(input, "date")),
-            Amount = Int(input, "amount") ?? throw new ToolInputException("缺少金額"),
+            Amount = amount,
             Type = type,
             MainCategoryId = mainId, // null = 預設排序第一的啟用主分類（Q1）
             SubCategoryId = subId,

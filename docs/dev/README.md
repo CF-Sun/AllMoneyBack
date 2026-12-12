@@ -64,6 +64,8 @@ ASP.NET Core 以 `__` 對應設定階層，例如 `Line__Login__ChannelId`。機
 | `ReceiptPhoto__MaxParallelPerRequest`／`MaxConcurrentPerInstance` | 同一請求平行 `3` 張、每個執行個體同時 `4` 張（D112） |
 | `ReceiptPhoto__QrDecode`／`ReceiptPhoto__PushFallback` | 先解電子發票 QR（預設 `true`）；回覆權杖過期時改推播（預設 `true`，會用到 LINE 推播額度） |
 | `Line__Bot__DataApiBaseUrl` | 下載照片的 LINE API，預設 `https://api-data.line.me` |
+| `Line__Bot__EventTimeoutSeconds` | Webhook 事件處理逾時秒數，預設 `120`（小於 30 視為 30）。事件處理不跟著 HTTP 連線取消，LINE 斷線也照樣處理完（收據照片 v1.1，D140） |
+| `ReceiptPhoto__DateWarnDays` | 確認卡片日期早於「今天 − N 天」時加註「請確認日期」，預設 `60`，`0` 表示不提醒（晚於今天一律加註，D143） |
 | `Backup__Bucket` | 每日備份匯出的 GCS bucket |
 | `Backup__ExportTimeoutSeconds` | 匯出輪詢上限，預設 `480`（Cloud Run `--timeout=600`、Scheduler `--attempt-deadline=630s`，SA 15.7） |
 | `Chat__RateLimitPerMinute` | 對話記帳限流，每人每分鐘次數，預設 `10`（網站與 LINE 共用，SA 15.3） |

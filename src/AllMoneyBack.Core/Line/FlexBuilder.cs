@@ -105,6 +105,19 @@ public static class FlexBuilder
     }
 
     /// <summary>
+    /// [新增] v1.1 D143：確認卡片日期列文字。看不到日期 →「先記今天」；晚於今天 →「晚於今天，請確認日期」；
+    /// 早於「今天 − warnDays 天」→「距今超過 N 天，請確認日期」（warnDays ≤ 0 不提醒早的）。只提醒、不擋。today 為 null 時不比較。
+    /// </summary>
+    public static string ReceiptDateText(string date, bool dateOnReceipt, DateOnly? today, int warnDays)
+    {
+        if (!dateOnReceipt) return $"{date}（單據上看不到日期，先記今天）";
+        if (today is not { } t || !DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return date;
+        if (d > t) return $"{date}（晚於今天，請確認日期）";
+        if (warnDays > 0 && d < t.AddDays(-warnDays)) return $"{date}（距今超過 {warnDays} 天，請確認日期）";
+        return date;
+    }
+
+    /// <summary>
     /// [新增] V008 確認卡片（SA 收據照片 4.3）：標題琥珀色「請確認這筆記帳（尚未記帳）」；重複發票時紅色警示、按鈕改「仍要記帳」。
     /// 按鈕為 postback（D128），卡片與回覆不出現卡片 id。
     /// </summary>
@@ -121,7 +134,7 @@ public static class FlexBuilder
 
         var rows = new JsonArray
         {
-            Row("日期", v.DateOnReceipt ? v.Date : $"{v.Date}（單據上看不到日期，先記今天）"),
+            Row("日期", ReceiptDateText(v.Date, v.DateOnReceipt, v.Today, v.DateWarnDays)),
         };
         if (!string.IsNullOrEmpty(v.Note)) rows.Add(Row("備註", v.Note));
         rows.Add(Row("主分類", v.MainDefaulted ? $"{v.MainName}（判斷不出，可告訴我改成別的）" : v.MainName));
