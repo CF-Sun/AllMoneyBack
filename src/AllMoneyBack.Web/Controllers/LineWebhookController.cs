@@ -32,6 +32,7 @@ public class LineWebhookController(
     ReceiptDraftService drafts,
     ReceiptOptions receiptOptions,
     IServiceScopeFactory scopeFactory,
+    IHostApplicationLifetime lifetime,
     ILogger<LineWebhookController> logger) : ControllerBase
 {
     /// <summary>[新增] Body 上限 1 MB，超過回 413（驗簽前擋掉，SA 15.5）</summary>
@@ -67,6 +68,24 @@ public class LineWebhookController(
             return BadRequest(new { code = "VALIDATION_FAILED", message = "invalid json" });
         }
 
+        // [調整] v1.1 D140：讀 body、驗簽、解析用 RequestAborted；之後的事件處理改用自己的權杖，
+        // LINE 2 秒後若斷線也照樣處理完（只在逾時或執行個體關閉時取消）
+        using var eventCts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
+        eventCts.CancelAfter(TimeSpan.FromSeconds(lineOptions.Value.Bot.EffectiveEventTimeoutSeconds));
+        try
+        {
+            await ProcessEventsAsync(root, eventCts.Token);
+        }
+        catch (OperationCanceledException) when (eventCts.IsCancellationRequested)
+        {
+            logger.LogWarning("LINE webhook events aborted (timeout or shutdown)");
+        }
+
+        return Ok(new { ok = true });
+    }
+
+    private async Task ProcessEventsAsync(JsonNode? root, CancellationToken ct)
+    {
         // [調整] V008：依事件順序分組，連續的照片事件一組平行處理（每組最多 MaxParallelPerRequest 張，每張自己的 DI scope），
         // 組內全部完成才處理後面的事件，「照片＋馬上打字修正」在同一個請求時順序正確（D112）
         var batch = new List<JsonObject>();
@@ -92,7 +111,6 @@ public class LineWebhookController(
         }
 
         await RunImagesAsync(batch, ct);
-        return Ok(new { ok = true });
     }
 
     /// <summary>[新增] V008：一組照片事件平行處理；任何例外都在事件內吃掉並記 log（SA 4.1）</summary>

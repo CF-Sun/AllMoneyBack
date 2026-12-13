@@ -59,7 +59,7 @@ public partial class ReceiptPhotoHandler(
         var message = ev["message"] as JsonObject;
         var messageId = LineGate.Str(message?["id"]) ?? "";
 
-        // 檢查順序：功能開關 → 張數上限（imageSet）→ 外部網址 → 每分鐘限流 → 每日額度（5.8）
+        // 檢查順序：功能開關 → 張數上限（imageSet）→ 外部網址 → messageId 格式 → 每分鐘限流 → 有沒有支出主分類（v1.1 D139）→ 每日額度（5.8）
         if (!options.IsOn)
         {
             await ReplyAsync(replyToken, lineUserId, [LineMessages.Text(ReceiptTexts.Disabled)], false, ct);
@@ -93,6 +93,15 @@ public partial class ReceiptPhotoHandler(
             return;
         }
 
+        // v1.1 D139：沒有啟用中的支出主分類 → 不扣額度、不寫用量、不呼叫 Claude（限流照樣已計一則）
+        var precheckTree = await categories.SnapshotAsync(ct);
+        if (!precheckTree.ActiveMains(TxnType.Expense).Any())
+        {
+            await ReplyAsync(replyToken, lineUserId, [LineMessages.Text(ReceiptTexts.NoCategory)], false, ct);
+            Log(user.Id, messageId, "rejected:no_category", "off", 0, 0, 0, 0, sw);
+            return;
+        }
+
         var today = time.Today; // 每日額度以「開始處理」的台北日期計（E23）
         if (!await usage.TryConsumeAsync(user.Id, today, options.DailyLimit, ct))
         {
@@ -101,13 +110,19 @@ public partial class ReceiptPhotoHandler(
             return;
         }
 
-        await line.StartLoadingAsync(lineUserId, 30, ct); // 失敗只記 Warning（D127）
-
         var outcome = new Outcome();
         IReadOnlyList<JsonObject> reply;
         try
         {
+            await line.StartLoadingAsync(lineUserId, 30, ct); // 失敗只記 Warning（D127）；放在 try 內，被取消時也會退額度（D140）
             reply = await ProcessAsync(user, messageId, today, outcome, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // v1.1 D140：事件處理被取消（逾時或執行個體關閉）→ 還沒退過就退額度，不嘗試回覆（權杖已取消）
+            if (!outcome.Refunded) await SafeRefundAsync(user.Id, today);
+            Log(user.Id, messageId, "failed:aborted", outcome.Qr, outcome.Segments, outcome.Bytes, outcome.In, outcome.Out, sw);
+            return;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

@@ -59,7 +59,7 @@ public class ChatService(
         var draftLines = open.Take(Receipts.ReceiptDraftService.MaxOpenInPrompt).Select(d => DraftLine(d, tree, myAccounts)).ToList();
         var system = ChatTools.SystemPrompt(time.Today, tree, myAccounts, line, draftLines, Math.Max(0, open.Count - draftLines.Count));
         var tools = ChatTools.Build(tree, line);
-        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts, transfers, line ? drafts : null);
+        var executor = new ChatToolExecutor(user.Id, source, tree, records, budget, myAccounts, transfers, line ? drafts : null, userText); // v1.1 D141：帶這一輪使用者打的字
         var updatedDrafts = new List<Receipts.ReceiptCardView>();
 
         var past = await history.LoadAsync(user.Id, channel, ct);

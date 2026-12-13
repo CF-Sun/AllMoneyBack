@@ -29,7 +29,9 @@ public sealed record ReceiptCardView(
     string AccountName,
     bool AccountDefaulted,
     string? InvoiceNumber,
-    string? DuplicateWarning);
+    string? DuplicateWarning,
+    DateOnly? Today = null,
+    int DateWarnDays = 0);
 
 /// <summary>同一張發票已記過的那一筆（最近一筆）</summary>
 public sealed record DuplicateInfo(DateOnly Date, int Amount, string? Note);
@@ -135,6 +137,21 @@ public class ReceiptDraftService(
         return await db.ReceiptDrafts.AsNoTracking()
             .Where(d => d.UserId == me && (d.Status == ReceiptDraftStatus.Pending || d.Status == ReceiptDraftStatus.AskAmount || d.Status == ReceiptDraftStatus.AskPaid))
             .OrderByDescending(d => d.CreatedAt).Take(limit).ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// [新增] v1.1 D141：本人開著且有金額的卡片（pending、ask_paid，未過期）的金額集合。ask_amount 沒有金額不算。
+    /// 給 add_record 的程式防線用：不改狀態、不清過期（只讀）。
+    /// </summary>
+    public async Task<IReadOnlySet<int>> OpenAmountsAsync(long me, CancellationToken ct = default)
+    {
+        var now = time.UtcNow;
+        var amounts = await db.ReceiptDrafts.AsNoTracking()
+            .Where(d => d.UserId == me && (d.Status == ReceiptDraftStatus.Pending || d.Status == ReceiptDraftStatus.AskPaid)
+                        && d.ExpiresAt > now && d.Amount != null)
+            .Select(d => d.Amount!.Value)
+            .ToListAsync(ct);
+        return amounts.ToHashSet();
     }
 
     /// <summary>重複發票（D134）：本人、未刪除（垃圾桶不算）、同發票號碼的最近一筆</summary>
@@ -597,7 +614,9 @@ public class ReceiptDraftService(
             acct ?? AccountService.DefaultName,
             d.AccountDefaulted ?? false,
             d.InvoiceNumber,
-            dup is null || d.InvoiceNumber is null ? null : ReceiptTexts.Duplicate(d.InvoiceNumber, dup.Date, dup.Note, dup.Amount));
+            dup is null || d.InvoiceNumber is null ? null : ReceiptTexts.Duplicate(d.InvoiceNumber, dup.Date, dup.Note, dup.Amount),
+            time.Today, // v1.1 D143：卡片日期提醒用
+            options.DateWarnDays);
     }
 
     /// <summary>重新讀取一張卡片並帶出重複發票狀態（打字修正後出新卡片用）</summary>
